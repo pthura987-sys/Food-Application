@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'food_detail_page.dart';
 import 'login_page.dart';
+import 'food_detail_page.dart';
 import 'orders_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -13,28 +13,110 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   int selectedIndex = 0;
   String? selectedCategory;
-  final searchController = TextEditingController();
+  final TextEditingController searchController = TextEditingController();
+  final TextEditingController phoneController = TextEditingController();
+  final TextEditingController addressController = TextEditingController();
 
-  final FirebaseAuth _auth = FirebaseAuth.instance;
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final categories = [
+    {'name': 'Fast Food', 'icon': '🍔'},
+    {'name': 'Chicken', 'icon': '🍗'},
+    {'name': 'Asian Food', 'icon': '🍜'},
+    {'name': 'Dessert', 'icon': '🍰'},
+    {'name': 'Japanese Food', 'icon': '🍣'},
+  ];
 
-  User? get _currentUser => _auth.currentUser;
+  final foods = [
+    {
+      'name': 'Cheese Burger',
+      'category': 'Fast Food',
+      'price': '3500 MMK',
+      'icon': '🍔',
+      'description': 'Juicy beef patty with melted cheddar cheese and fresh veggies.',
+    },
+    {
+      'name': 'Crispy Fried Chicken',
+      'category': 'Chicken',
+      'price': '4000 MMK',
+      'icon': '🍗',
+      'description': 'Golden crunchy fried chicken seasoned with special spices.',
+    },
+    {
+      'name': 'Chicken Noodle Soup',
+      'category': 'Asian Food',
+      'price': '3000 MMK',
+      'icon': '🍜',
+      'description': 'Warm savory noodle soup with tender chicken and herbs.',
+    },
+    {
+      'name': 'Chocolate Cake',
+      'category': 'Dessert',
+      'price': '2500 MMK',
+      'icon': '🍰',
+      'description': 'Rich and moist chocolate layer cake for sweet lovers.',
+    },
+    {
+      'name': 'Salmon Sushi Set',
+      'category': 'Japanese Food',
+      'price': '6500 MMK',
+      'icon': '🍣',
+      'description': 'Fresh salmon sushi rolls served with soy sauce and wasabi.',
+    },
+    {
+      'name': 'French Fries',
+      'category': 'Fast Food',
+      'price': '2000 MMK',
+      'icon': '🍟',
+      'description': 'Crispy golden potato fries with a pinch of salt.',
+    },
+  ];
 
-  CollectionReference? get _cartCollection {
-    final uid = _currentUser?.uid;
-    if (uid == null) return null;
-    return _firestore.collection('users').doc(uid).collection('cart');
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedCustomerInfo();
   }
 
-  int _parseUnitPrice(String? rawPrice) {
-    if (rawPrice == null) return 0;
-    final digitsOnly = rawPrice.replaceAll(RegExp(r'[^0-9]'), '');
+  User? get _currentUser => FirebaseAuth.instance.currentUser;
+
+  get _cartCollection {
+    final user = _currentUser;
+    if (user == null) return null;
+    return _firestore.collection('users').doc(user.uid).collection('cart');
+  }
+
+  Future<void> _loadSavedCustomerInfo() async {
+    final user = _currentUser;
+    if (user == null) return;
+
+    try {
+      final doc = await _firestore.collection('users').doc(user.uid).get();
+      final data = doc.data();
+      if (data == null || !mounted) return;
+
+      final String savedPhone = (data['phone'] ?? '').toString();
+      final String savedAddress = (data['deliveryAddress'] ?? '').toString();
+
+      if (phoneController.text.trim().isEmpty && savedPhone.isNotEmpty) {
+        phoneController.text = savedPhone;
+      }
+      if (addressController.text.trim().isEmpty && savedAddress.isNotEmpty) {
+        addressController.text = savedAddress;
+      }
+    } catch (_) {
+      // Profile data မရှိသေးရင်လည်း ကိုယ်တိုင် ရိုက်ထည့်လို့ ရပါတယ်
+    }
+  }
+
+  int _parseUnitPrice(String? priceText) {
+    if (priceText == null) return 0;
+    final digitsOnly = priceText.replaceAll(RegExp(r'[^0-9]'), '');
     return int.tryParse(digitsOnly) ?? 0;
   }
 
-  int _getItemTotalPrice(Map<String, dynamic> item) {
+  int _getItemTotalPrice(Map item) {
     if (item['totalPrice'] is int) {
       return item['totalPrice'] as int;
     }
@@ -45,115 +127,24 @@ class _HomePageState extends State<HomePage> {
     return unit * qty;
   }
 
-  final foods = [
-    {
-      'name': 'Burger',
-      'category': 'Fast Food',
-      'price': '5000 MMK',
-      'icon': '🍔',
-      'description':
-          'Juicy grilled beef patty with fresh lettuce, tomato, and special sauce in a toasted bun.',
-    },
-    {
-      'name': 'Cheese Burger',
-      'category': 'Fast Food',
-      'price': '6500 MMK',
-      'icon': '🍔',
-      'description':
-          'Classic burger topped with melted cheddar cheese, pickles, and savory house sauce.',
-    },
-    {
-      'name': 'Pizza',
-      'category': 'Italian Food',
-      'price': '12000 MMK',
-      'icon': '🍕',
-      'description':
-          'Oven-baked crispy crust layered with rich tomato sauce, mozzarella cheese, and toppings.',
-    },
-    {
-      'name': 'Fried Chicken',
-      'category': 'Chicken',
-      'price': '8000 MMK',
-      'icon': '🍗',
-      'description':
-          'Golden, crispy fried chicken seasoned with aromatic herbs and spices.',
-    },
-    {
-      'name': 'Noodles',
-      'category': 'Asian Food',
-      'price': '4000 MMK',
-      'icon': '🍜',
-      'description':
-          'Savory stir-fried noodles tossed with crisp vegetables and flavorful Asian sauce.',
-    },
-    {
-      'name': 'Sandwich',
-      'category': 'Fast Food',
-      'price': '3500 MMK',
-      'icon': '🥪',
-      'description':
-          'Freshly toasted bread layered with savory fillings, greens, and light dressing.',
-    },
-    {
-      'name': 'Ice Cream',
-      'category': 'Dessert',
-      'price': '2500 MMK',
-      'icon': '🍦',
-      'description':
-          'Creamy and chilled sweet dessert perfect for cooling down anytime.',
-    },
-    {
-      'name': 'Sushi',
-      'category': 'Japanese Food',
-      'price': '10000 MMK',
-      'icon': '🍣',
-      'description':
-          'Vinegared rice rolls paired with fresh ingredients and traditional Japanese flavors.',
-    },
-    {
-      'name': 'French Fries',
-      'category': 'Fast Food',
-      'price': '3000 MMK',
-      'icon': '🍟',
-      'description':
-          'Crispy golden potato fries lightly salted and served hot.',
-    },
-    {
-      'name': 'Chicken Salad',
-      'category': 'Healthy Food',
-      'price': '5500 MMK',
-      'icon': '🥗',
-      'description':
-          'Tender chicken strips over mixed greens, cherry tomatoes, and light vinaigrette.',
-    },
-  ];
-
   get filteredFoods {
     final query = searchController.text.trim().toLowerCase();
 
-    if (query.isNotEmpty) {
-      return foods.where((food) {
-        final name = (food['name'] ?? '').toLowerCase();
-        final category = (food['category'] ?? '').toLowerCase();
-        return name.contains(query) || category.contains(query);
-      }).toList();
-    }
+    return foods.where((food) {
+      final name = (food['name'] ?? '').toString().toLowerCase();
+      final category = (food['category'] ?? '').toString();
+      final description = (food['description'] ?? '').toString().toLowerCase();
 
-    if (selectedCategory != null) {
-      return foods
-          .where((food) => food['category'] == selectedCategory)
-          .toList();
-    }
+      final matchesCategory =
+          selectedCategory == null || category == selectedCategory;
+      final matchesSearch = query.isEmpty ||
+          name.contains(query) ||
+          category.toLowerCase().contains(query) ||
+          description.contains(query);
 
-    return foods;
+      return matchesCategory && matchesSearch;
+    }).toList();
   }
-
-  final pageTitles = [
-    'Food Home',
-    'Food Menu',
-    'Contact Us',
-    'About Us',
-  ];
 
   void onItemTapped(int index) {
     setState(() {
@@ -171,18 +162,26 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
-  void openFoodDetail(Map<String, String> food) {
-    Navigator.push(
+  Future<void> openFoodDetail(Map food) async {
+    final stringFood = <String, String>{
+      'name': (food['name'] ?? '').toString(),
+      'category': (food['category'] ?? '').toString(),
+      'price': (food['price'] ?? '').toString(),
+      'icon': (food['icon'] ?? '🍽️').toString(),
+      'description': (food['description'] ?? '').toString(),
+    };
+    await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => FoodDetailPage(food: food),
+        builder: (context) => FoodDetailPage(food: stringFood),
       ),
     );
   }
 
-  Future<void> addToCartFirestore(Map<String, String> food) async {
+  Future<void> addToCartFirestore(Map food) async {
+    final user = _currentUser;
     final cartRef = _cartCollection;
-    if (cartRef == null) {
+    if (user == null || cartRef == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please login first to add items to cart!'),
@@ -192,29 +191,25 @@ class _HomePageState extends State<HomePage> {
       return;
     }
 
-    final String name = food['name'] ?? '';
-    final String category = food['category'] ?? '';
-    final String priceText = food['price'] ?? '';
-    final String icon = food['icon'] ?? '🍽️';
-    final int unitPrice = _parseUnitPrice(priceText);
+    final int unitPrice = _parseUnitPrice(food['price']?.toString());
 
     try {
       await cartRef.add({
-        'name': name,
-        'category': category,
-        'price': priceText,
+        'name': food['name'] ?? '',
+        'category': food['category'] ?? '',
+        'price': food['price'] ?? '$unitPrice MMK',
         'unitPrice': unitPrice,
         'quantity': 1,
         'totalPrice': unitPrice,
-        'icon': icon,
-        'userId': _currentUser!.uid,
+        'icon': food['icon'] ?? '🍽️',
+        'userId': user.uid,
         'addedAt': FieldValue.serverTimestamp(),
       });
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('$name added to cart!'),
+          content: Text('${food['name']} added to cart!'),
           duration: const Duration(seconds: 1),
         ),
       );
@@ -223,22 +218,44 @@ class _HomePageState extends State<HomePage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Failed to add to cart: $e'),
-          duration: const Duration(seconds: 2),
+          duration: const Duration(seconds: 1),
         ),
       );
     }
   }
 
-  Future<void> _placeOrder(List docs) async {
+  Future<void> _placeOrder(
+    BuildContext sheetContext,
+    List docs,
+    void Function(void Function()) setSheetState,
+    void Function(bool) setSubmitting,
+  ) async {
     final user = _currentUser;
     final cartRef = _cartCollection;
     if (user == null || cartRef == null || docs.isEmpty) return;
+
+    final String phone = phoneController.text.trim();
+    final String address = addressController.text.trim();
+
+    if (phone.isEmpty || address.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter your phone number and delivery address!'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    setSheetState(() {
+      setSubmitting(true);
+    });
 
     int totalAmount = 0;
     final orderItems = [];
 
     for (final doc in docs) {
-      final item = doc.data() as Map<String, dynamic>;
+      final item = Map.from(doc.data() as Map);
       final int qty = (item['quantity'] as int?) ?? 1;
       final int unitPrice = (item['unitPrice'] is int)
           ? item['unitPrice'] as int
@@ -257,12 +274,22 @@ class _HomePageState extends State<HomePage> {
     }
 
     try {
+      await _firestore.collection('users').doc(user.uid).set({
+        'phone': phone,
+        'deliveryAddress': address,
+      }, SetOptions(merge: true));
+
       await _firestore.collection('orders').add({
         'userId': user.uid,
         'userEmail': user.email ?? '',
+        'phone': phone,
+        'deliveryAddress': address,
         'items': orderItems,
         'totalAmount': totalAmount,
         'status': 'Pending',
+        'paymentMethod': null,
+        'paymentStatus': 'Awaiting Admin Approval',
+        'paymentNote': '',
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -273,14 +300,21 @@ class _HomePageState extends State<HomePage> {
       await batch.commit();
 
       if (!mounted) return;
-      Navigator.pop(context);
+      if (Navigator.canPop(sheetContext)) {
+        Navigator.pop(sheetContext);
+      }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Order placed! Total: $totalAmount MMK'),
-          duration: const Duration(seconds: 2),
+        const SnackBar(
+          content: Text(
+            'Order placed! Waiting for shop/admin acceptance before payment.',
+          ),
+          duration: Duration(seconds: 2),
         ),
       );
     } catch (e) {
+      setSheetState(() {
+        setSubmitting(false);
+      });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -291,8 +325,237 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  void _openCartSheet() {
+    final cartRef = _cartCollection;
+    if (cartRef == null) return;
+    _loadSavedCustomerInfo();
+
+    bool isSubmittingOrder = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return AnimatedPadding(
+              duration: const Duration(milliseconds: 120),
+              curve: Curves.easeOut,
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(context).viewInsets.bottom,
+              ),
+              child: SafeArea(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: StreamBuilder(
+                    stream: cartRef.orderBy('addedAt', descending: true).snapshots(),
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting &&
+                          !isSubmittingOrder) {
+                        return const SizedBox(
+                          height: 160,
+                          child: Center(
+                            child: CircularProgressIndicator(
+                              color: Colors.deepOrange,
+                            ),
+                          ),
+                        );
+                      }
+
+                      final docs =
+                          (snapshot.data as QuerySnapshot?)?.docs ?? [];
+                      int totalAmount = 0;
+                      for (final doc in docs) {
+                        totalAmount +=
+                            _getItemTotalPrice(Map.from(doc.data() as Map));
+                      }
+
+                      if (docs.isEmpty && !isSubmittingOrder) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 28),
+                          child: Center(
+                            child: Text(
+                              'Your cart is empty!',
+                              style: TextStyle(
+                                fontSize: 16,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'My Cart',
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                '${docs.length} items',
+                                style: const TextStyle(color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 160),
+                            child: ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: docs.length,
+                              itemBuilder: (context, index) {
+                                final doc = docs[index];
+                                final item = Map.from(doc.data() as Map);
+                                final int qty = (item['quantity'] as int?) ?? 1;
+                                final int itemTotal = _getItemTotalPrice(item);
+
+                                return ListTile(
+                                  dense: true,
+                                  leading: Text(
+                                    (item['icon'] ?? '🍽️').toString(),
+                                    style: const TextStyle(fontSize: 26),
+                                  ),
+                                  title: Text((item['name'] ?? '').toString()),
+                                  subtitle: Text('Qty: $qty • $itemTotal MMK'),
+                                  trailing: IconButton(
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      color: Colors.red,
+                                    ),
+                                    onPressed: isSubmittingOrder
+                                        ? null
+                                        : () async {
+                                            await doc.reference.delete();
+                                          },
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          const Divider(),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: phoneController,
+                            enabled: !isSubmittingOrder,
+                            keyboardType: TextInputType.phone,
+                            textInputAction: TextInputAction.next,
+                            decoration: InputDecoration(
+                              labelText: 'Phone Number',
+                              hintText: 'e.g. 09-979799628',
+                              prefixIcon: const Icon(Icons.phone),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: addressController,
+                            enabled: !isSubmittingOrder,
+                            maxLines: 2,
+                            decoration: InputDecoration(
+                              labelText: 'Delivery Address',
+                              hintText: 'Street, Township, Building / Room no.',
+                              prefixIcon: const Icon(Icons.location_on),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Payment will be available after shop accepts your order.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Total Amount',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                '$totalAmount MMK',
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.deepOrange,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 48,
+                            child: ElevatedButton(
+                              onPressed: isSubmittingOrder
+                                  ? null
+                                  : () => _placeOrder(
+                                        sheetContext,
+                                        docs,
+                                        setSheetState,
+                                        (val) => isSubmittingOrder = val,
+                                      ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.deepOrange,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              child: isSubmittingOrder
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        color: Colors.white,
+                                        strokeWidth: 2.5,
+                                      ),
+                                    )
+                                  : const Text(
+                                      'Place Order',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _logout() async {
-    await _auth.signOut();
+    await FirebaseAuth.instance.signOut();
     if (!mounted) return;
     Navigator.pushReplacement(
       context,
@@ -300,168 +563,55 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  void _openCartSheet() {
-    final cartRef = _cartCollection;
-    if (cartRef == null) return;
-
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+  Widget buildFoodCard(Map food) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
       ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.all(16),
-          child: StreamBuilder(
-            stream: cartRef.orderBy('addedAt', descending: true).snapshots(),
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
-              }
-
-              final docs = snapshot.data?.docs ?? [];
-              int totalAmount = 0;
-              for (final doc in docs) {
-                final item = doc.data() as Map<String, dynamic>;
-                totalAmount += _getItemTotalPrice(item);
-              }
-
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Your Cart (Firestore)',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: docs.isEmpty
-                        ? const Center(child: Text('Cart is empty!'))
-                        : ListView.builder(
-                            itemCount: docs.length,
-                            itemBuilder: (context, index) {
-                              final doc = docs[index];
-                              final item = doc.data() as Map<String, dynamic>;
-                              final int qty = (item['quantity'] as int?) ?? 1;
-                              final int itemTotal = _getItemTotalPrice(item);
-                              return ListTile(
-                                leading: Text(
-                                  item['icon'] ?? '🍽️',
-                                  style: const TextStyle(fontSize: 28),
-                                ),
-                                title: Text(item['name'] ?? ''),
-                                subtitle: Text('x$qty • $itemTotal MMK'),
-                                trailing: IconButton(
-                                  icon: const Icon(
-                                    Icons.delete,
-                                    color: Colors.red,
-                                  ),
-                                  onPressed: () => doc.reference.delete(),
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-                  if (docs.isNotEmpty) ...[
-                    const Divider(),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Total Amount',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          '$totalAmount MMK',
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.deepOrange,
-                          ),
-                        ),
-                      ],
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => openFoodDetail(food),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Text(
+                (food['icon'] ?? '🍽️').toString(),
+                style: const TextStyle(fontSize: 36),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      (food['name'] ?? '').toString(),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: ElevatedButton(
-                        onPressed: () => _placeOrder(docs),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.deepOrange,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: const Text(
-                          'Place Order',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                    const SizedBox(height: 4),
+                    Text(
+                      (food['category'] ?? '').toString(),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Colors.grey,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      (food['price'] ?? '').toString(),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.deepOrange,
                       ),
                     ),
                   ],
-                ],
-              );
-            },
-          ),
-        );
-      },
-    );
-  }
-
-  Widget buildFoodCard(Map<String, String> food) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(15),
-      onTap: () => openFoodDetail(food),
-      child: Card(
-        elevation: 3,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(15),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                food['icon'] ?? '🍽️',
-                style: const TextStyle(fontSize: 50),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                food['name'] ?? '',
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                food['category'] ?? '',
-                style: const TextStyle(
-                  color: Colors.grey,
-                  fontSize: 13,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                food['price'] ?? '',
-                style: const TextStyle(
-                  color: Colors.deepOrange,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 8),
               ElevatedButton(
                 onPressed: () => addToCartFirestore(food),
                 style: ElevatedButton.styleFrom(
@@ -477,291 +627,186 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget buildSearchResult(Map<String, String> food) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: ListTile(
-        leading: Text(
-          food['icon'] ?? '🍽️',
-          style: const TextStyle(fontSize: 35),
-        ),
-        title: Text(
-          food['name'] ?? '',
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 16,
+  Widget buildSearchResult() {
+    final results = filteredFoods as List;
+
+    if (results.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'No matching food found!',
+            style: TextStyle(fontSize: 16, color: Colors.grey),
           ),
         ),
-        subtitle: Text(
-          'Category: ${food['category'] ?? ''}',
-          style: const TextStyle(color: Colors.black87),
-        ),
-        trailing: Text(
-          food['price'] ?? '',
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          selectedCategory != null
+              ? '$selectedCategory (${results.length})'
+              : 'Search Results (${results.length})',
           style: const TextStyle(
-            color: Colors.deepOrange,
+            fontSize: 18,
             fontWeight: FontWeight.bold,
-            fontSize: 13,
           ),
         ),
-        onTap: () => openFoodDetail(food),
-      ),
+        const SizedBox(height: 12),
+        ...results.map((food) => buildFoodCard(food as Map)),
+      ],
     );
   }
 
   Widget buildCategories() {
-    final categories = [
-      {'icon': '🍔', 'name': 'Fast Food'},
-      {'icon': '🍗', 'name': 'Chicken'},
-      {'icon': '🍜', 'name': 'Asian Food'},
-      {'icon': '🍦', 'name': 'Dessert'},
-      {'icon': '🍣', 'name': 'Japanese Food'},
-    ];
-
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: categories.map((category) {
-          final name = category['name'] ?? '';
-          final icon = category['icon'] ?? '🍽️';
-          final isSelected = selectedCategory == name;
-
-          return Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(15),
-              onTap: () => toggleCategory(name),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: isSelected ? Colors.deepOrange : Colors.orange.shade50,
-                  borderRadius: BorderRadius.circular(15),
-                  border: Border.all(
-                    color: isSelected
-                        ? Colors.deepOrange
-                        : Colors.orange.shade200,
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      icon,
-                      style: const TextStyle(fontSize: 30),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      name,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: isSelected ? Colors.white : Colors.black87,
-                      ),
-                    ),
-                  ],
-                ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Categories',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
               ),
             ),
-          );
-        }).toList(),
-      ),
+            if (selectedCategory != null)
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    selectedCategory = null;
+                  });
+                },
+                child: const Text('Clear'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 100,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            itemCount: categories.length,
+            itemBuilder: (context, index) {
+              final cat = categories[index];
+              final isSelected = selectedCategory == cat['name'];
+
+              return GestureDetector(
+                onTap: () => toggleCategory(cat['name'].toString()),
+                child: Container(
+                  width: 95,
+                  margin: const EdgeInsets.only(right: 12),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? Colors.deepOrange
+                        : Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isSelected
+                          ? Colors.deepOrange
+                          : Colors.orange.shade200,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        cat['icon'].toString(),
+                        style: const TextStyle(fontSize: 30),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        cat['name'].toString(),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isSelected ? Colors.white : Colors.black87,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
   Widget buildFoodContent() {
-    final isSearching = searchController.text.trim().isNotEmpty;
-    final items = filteredFoods;
+    final hasSearchText = searchController.text.trim().isNotEmpty;
+    final hasCategory = selectedCategory != null;
 
-    return ListView(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
-      children: [
-        const Text(
-          'Delicious Food!',
-          style: TextStyle(
-            fontSize: 26,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: 5),
-        Text(
-          _currentUser?.email != null
-              ? 'Logged in as ${_currentUser!.email}'
-              : 'Order your favorite food here.',
-          style: const TextStyle(
-            color: Colors.grey,
-            fontSize: 15,
-          ),
-        ),
-        const SizedBox(height: 20),
-        TextField(
-          controller: searchController,
-          onChanged: (value) {
-            setState(() {});
-          },
-          decoration: InputDecoration(
-            hintText: 'Search food name...',
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: isSearching
-                ? IconButton(
-                    icon: const Icon(Icons.clear),
-                    onPressed: () {
-                      searchController.clear();
-                      setState(() {});
-                    },
-                  )
-                : null,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15),
-              borderSide: const BorderSide(
-                color: Colors.deepOrange,
-                width: 2,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: searchController,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: 'Search food or category...',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: hasSearchText
+                  ? IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: () {
+                        searchController.clear();
+                        setState(() {});
+                      },
+                    )
+                  : null,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 25),
-        if (isSearching) ...[
-          const Text(
-            'Search Results',
-            style: TextStyle(
-              fontSize: 21,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 15),
-          if (items.isEmpty)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(30),
-                child: Text(
-                  'No food found!',
-                  style: TextStyle(
-                    fontSize: 17,
-                    color: Colors.grey,
-                  ),
-                ),
-              ),
-            )
+          const SizedBox(height: 20),
+          buildCategories(),
+          const SizedBox(height: 20),
+          if (hasSearchText || hasCategory)
+            buildSearchResult()
           else ...[
-            Text(
-              '${items.length} food(s) found',
-              style: const TextStyle(color: Colors.grey),
-            ),
-            const SizedBox(height: 12),
-            ...items.map((food) => buildSearchResult(food)),
-          ],
-        ] else ...[
-          if (selectedIndex == 0) ...[
             const Text(
-              'Food Categories',
+              'Popular Foods',
               style: TextStyle(
-                fontSize: 21,
+                fontSize: 20,
                 fontWeight: FontWeight.bold,
               ),
             ),
-            const SizedBox(height: 15),
-            buildCategories(),
-            const SizedBox(height: 25),
+            const SizedBox(height: 12),
+            ...foods.map((food) => buildFoodCard(food)),
           ],
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                selectedCategory != null
-                    ? '$selectedCategory (${items.length})'
-                    : (selectedIndex == 0 ? 'Popular Foods' : 'Our Food Menu'),
-                style: const TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              if (selectedCategory != null)
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      selectedCategory = null;
-                    });
-                  },
-                  child: const Text(
-                    'Show All',
-                    style: TextStyle(color: Colors.deepOrange),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 15),
-          if (items.isEmpty)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(30),
-                child: Text(
-                  'No items in this category yet.',
-                  style: TextStyle(color: Colors.grey),
-                ),
-              ),
-            )
-          else
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: items.length,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                childAspectRatio: 0.68,
-              ),
-              itemBuilder: (context, index) {
-                return buildFoodCard(items[index]);
-              },
-            ),
         ],
-      ],
+      ),
     );
   }
 
   Widget buildContactPage() {
     return const Center(
       child: Padding(
-        padding: EdgeInsets.all(25),
+        padding: EdgeInsets.all(24),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.contact_phone,
-              size: 80,
-              color: Colors.deepOrange,
-            ),
-            SizedBox(height: 20),
+            Icon(Icons.support_agent, size: 64, color: Colors.deepOrange),
+            SizedBox(height: 16),
             Text(
               'Contact Us',
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
             ),
-            SizedBox(height: 20),
-            ListTile(
-              leading: Icon(Icons.phone, color: Colors.deepOrange),
-              title: Text('Phone Number'),
-              subtitle: Text('+95 9 123456789'),
-            ),
-            ListTile(
-              leading: Icon(Icons.email, color: Colors.deepOrange),
-              title: Text('Email'),
-              subtitle: Text('foodshop@example.com'),
-            ),
-            ListTile(
-              leading: Icon(Icons.location_on, color: Colors.deepOrange),
-              title: Text('Address'),
-              subtitle: Text('Yangon, Myanmar'),
+            SizedBox(height: 8),
+            Text(
+              'Phone: +95 9 123 456 789\nEmail: support@foodapp.com',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16, color: Colors.grey),
             ),
           ],
         ),
@@ -772,35 +817,21 @@ class _HomePageState extends State<HomePage> {
   Widget buildAboutPage() {
     return const Center(
       child: Padding(
-        padding: EdgeInsets.all(25),
+        padding: EdgeInsets.all(24),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.restaurant,
-              size: 90,
-              color: Colors.deepOrange,
-            ),
-            SizedBox(height: 20),
+            Icon(Icons.restaurant_menu, size: 64, color: Colors.deepOrange),
+            SizedBox(height: 16),
             Text(
-              'About Our Food Shop',
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.bold,
-              ),
+              'About Food App',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
             ),
-            SizedBox(height: 20),
+            SizedBox(height: 8),
             Text(
-              'Welcome to our Food Ordering App! '
-              'We provide delicious and fresh food '
-              'for our customers. Our goal is to make '
-              'food ordering easy and convenient.',
+              'Order fresh and delicious meals quickly with our Flutter food ordering app.',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 16,
-                height: 1.6,
-                color: Colors.grey,
-              ),
+              style: TextStyle(fontSize: 16, color: Colors.grey),
             ),
           ],
         ),
@@ -809,52 +840,72 @@ class _HomePageState extends State<HomePage> {
   }
 
   @override
+  void dispose() {
+    searchController.dispose();
+    phoneController.dispose();
+    addressController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final user = _currentUser;
     final cartRef = _cartCollection;
+
+    final pages = [
+      buildFoodContent(),
+      buildFoodContent(),
+      buildContactPage(),
+      buildAboutPage(),
+    ];
 
     return Scaffold(
       appBar: AppBar(
-        title: Row(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.restaurant, color: Colors.white),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                pageTitles[selectedIndex],
-                overflow: TextOverflow.ellipsis,
+            const Text('Food App'),
+            if (user?.email != null)
+              Text(
+                user!.email!,
+                style: const TextStyle(fontSize: 12),
               ),
-            ),
           ],
         ),
         backgroundColor: Colors.deepOrange,
         foregroundColor: Colors.white,
-        centerTitle: false,
         actions: [
           IconButton(
             onPressed: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (context) => const OrdersPage()),
+                MaterialPageRoute(
+                  builder: (context) => const OrdersPage(),
+                ),
               );
             },
-            tooltip: 'My Orders',
+            tooltip: 'Orders',
             icon: const Icon(Icons.receipt_long),
           ),
           if (cartRef != null)
             StreamBuilder(
               stream: cartRef.snapshots(),
               builder: (context, snapshot) {
-                final count = snapshot.data?.docs.length ?? 0;
+                final count = (snapshot.data as QuerySnapshot?)?.docs.length ?? 0;
                 return IconButton(
                   onPressed: _openCartSheet,
-                  tooltip: 'Cart',
                   icon: Badge(
-                    label: Text('$count'),
                     isLabelVisible: count > 0,
+                    label: Text('$count'),
                     child: const Icon(Icons.shopping_cart),
                   ),
                 );
               },
+            )
+          else
+            IconButton(
+              onPressed: _openCartSheet,
+              icon: const Icon(Icons.shopping_cart),
             ),
           IconButton(
             onPressed: _logout,
@@ -863,11 +914,7 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-      body: selectedIndex == 0 || selectedIndex == 1
-          ? buildFoodContent()
-          : selectedIndex == 2
-              ? buildContactPage()
-              : buildAboutPage(),
+      body: pages[selectedIndex],
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: selectedIndex,
         onTap: onItemTapped,
@@ -894,11 +941,5 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
     );
-  }
-
-  @override
-  void dispose() {
-    searchController.dispose();
-    super.dispose();
   }
 }

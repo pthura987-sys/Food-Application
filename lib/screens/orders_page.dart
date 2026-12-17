@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class OrdersPage extends StatefulWidget {
   const OrdersPage({super.key});
@@ -96,6 +98,7 @@ class _OrdersPageState extends State<OrdersPage> {
     BuildContext context,
     DocumentReference orderRef,
     List rawItems,
+    String currentPaymentStatus,
   ) async {
     if (!_isAdmin) return;
 
@@ -107,19 +110,22 @@ class _OrdersPageState extends State<OrdersPage> {
     }).toList();
 
     final int newTotal = _calculateAcceptedTotal(updatedItems);
+    final String nextPaymentStatus =
+        currentPaymentStatus == 'Paid' ? 'Paid' : 'Ready to Pay';
 
     try {
       await orderRef.update({
         'items': updatedItems,
         'totalAmount': newTotal,
         'status': 'Accepted',
+        'paymentStatus': nextPaymentStatus,
         'rejectReason': FieldValue.delete(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Order Accepted!'),
+          content: Text('Order Accepted! Customer can now pay.'),
           duration: Duration(seconds: 1),
         ),
       );
@@ -261,6 +267,255 @@ class _OrdersPageState extends State<OrdersPage> {
     }
   }
 
+  Future<void> _launchPaymentApp(
+    BuildContext context,
+    String method,
+    String shopPhone,
+    int totalAmount,
+  ) async {
+    await Clipboard.setData(ClipboardData(text: shopPhone));
+
+    Uri? appUri;
+    if (method == 'KBZPay') {
+      appUri = Uri.parse('kbzpay://');
+    } else if (method == 'WavePay') {
+      appUri = Uri.parse('wavepay://');
+    }
+
+    if (appUri != null) {
+      try {
+        final bool launched = await launchUrl(
+          appUri,
+          mode: LaunchMode.externalApplication,
+        );
+        if (!launched && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '$method app not found. Phone ($shopPhone) copied! Amount: $totalAmount MMK',
+              ),
+              duration: const Duration(seconds: 3),
+            ),
+          );
+        }
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Could not open $method. Shop phone ($shopPhone) copied to clipboard!',
+              ),
+              duration: const Duration(seconds: 3),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _showCustomerPaymentDialog(
+    BuildContext context,
+    DocumentReference orderRef,
+    int totalAmount,
+  ) async {
+    String selectedMethod = 'KBZPay';
+    final noteController = TextEditingController();
+
+    final paymentOptions = [
+      {
+        'name': 'KBZPay',
+        'subtitle': 'Mobile Wallet • 09-979799628',
+        'icon': Icons.account_balance_wallet,
+      },
+      {
+        'name': 'WavePay',
+        'subtitle': 'Mobile Wallet • 09-979799628',
+        'icon': Icons.phone_android,
+      },
+      {
+        'name': 'Cash on Delivery',
+        'subtitle': 'Pay cash when food arrives',
+        'icon': Icons.payments_outlined,
+      },
+    ];
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Select Payment Option'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Total Amount: $totalAmount MMK',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.deepOrange,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ...paymentOptions.map((opt) {
+                      final String name = opt['name'].toString();
+                      final String subtitle = opt['subtitle'].toString();
+                      final IconData iconData = opt['icon'] as IconData;
+                      final bool isSelected = selectedMethod == name;
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? Colors.orange.shade50
+                              : Colors.grey.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isSelected
+                                ? Colors.deepOrange
+                                : Colors.grey.shade300,
+                            width: isSelected ? 1.5 : 1,
+                          ),
+                        ),
+                        child: ListTile(
+                          dense: true,
+                          leading: Icon(
+                            iconData,
+                            color: isSelected
+                                ? Colors.deepOrange
+                                : Colors.grey.shade700,
+                          ),
+                          title: Text(
+                            name,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(
+                            subtitle,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          trailing: Icon(
+                            isSelected
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            color: isSelected ? Colors.deepOrange : Colors.grey,
+                          ),
+                          onTap: () {
+                            setDialogState(() {
+                              selectedMethod = name;
+                            });
+                          },
+                        ),
+                      );
+                    }),
+                    if (selectedMethod != 'Cash on Delivery') ...[
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: noteController,
+                        decoration: InputDecoration(
+                          hintText: 'Last 4 digits / transaction note',
+                          isDense: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.deepOrange,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: const Text('Confirm Payment'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    final String note = noteController.text.trim();
+    noteController.dispose();
+
+    if (confirmed != true) return;
+
+    final String newPaymentStatus = selectedMethod == 'Cash on Delivery'
+        ? 'Unpaid (COD)'
+        : 'Pending Verification';
+    final String shopPhone =
+        selectedMethod == 'KBZPay' ? '09123456789' : '09987654321';
+
+    try {
+      await orderRef.update({
+        'paymentMethod': selectedMethod,
+        'paymentStatus': newPaymentStatus,
+        'paymentNote': note,
+        'paidAt': FieldValue.serverTimestamp(),
+      });
+
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Payment submitted via $selectedMethod!'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+
+      if (selectedMethod == 'KBZPay' || selectedMethod == 'WavePay') {
+        await _launchPaymentApp(
+          context,
+          selectedMethod,
+          shopPhone,
+          totalAmount,
+        );
+      }
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to submit payment: $e')),
+      );
+    }
+  }
+
+  Future<void> _markAsPaidByAdmin(
+    BuildContext context,
+    DocumentReference orderRef,
+  ) async {
+    if (!_isAdmin) return;
+
+    try {
+      await orderRef.update({
+        'paymentStatus': 'Paid',
+        'paidAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Payment marked as Paid!'),
+          duration: Duration(seconds: 1),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to update payment status: $e')),
+      );
+    }
+  }
+
   Future<void> _deleteOrder(
     BuildContext context,
     DocumentReference orderRef,
@@ -366,6 +621,23 @@ class _OrdersPageState extends State<OrdersPage> {
         title: Text(_isAdmin ? 'Shop Orders (Admin)' : 'My Orders'),
         backgroundColor: Colors.deepOrange,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: 'Payment History',
+            icon: const Icon(Icons.history),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => PaymentHistoryPage(
+                    userId: user.uid,
+                    isAdmin: _isAdmin,
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
       ),
       body: StreamBuilder(
         stream: ordersStream,
@@ -376,7 +648,7 @@ class _OrdersPageState extends State<OrdersPage> {
             );
           }
 
-          final docs = snapshot.data?.docs ?? [];
+          final docs = (snapshot.data as QuerySnapshot?)?.docs ?? [];
           if (docs.isEmpty) {
             return Center(
               child: Text(
@@ -396,10 +668,23 @@ class _OrdersPageState extends State<OrdersPage> {
               final int totalAmount = (data['totalAmount'] as int?) ?? 0;
               final String status = (data['status'] ?? 'Pending').toString();
               final String userEmail = (data['userEmail'] ?? '').toString();
+              final String phone = (data['phone'] ?? '').toString();
+              final String deliveryAddress =
+                  (data['deliveryAddress'] ?? '').toString();
+              final String paymentMethod =
+                  (data['paymentMethod'] ?? 'Not Selected').toString();
+              final String paymentStatus =
+                  (data['paymentStatus'] ?? 'Awaiting Admin Approval').toString();
+              final String paymentNote =
+                  (data['paymentNote'] ?? '').toString();
               final Color statusColor = _getStatusColor(status);
               final String shortId = doc.id.length >= 6
                   ? doc.id.substring(0, 6)
                   : doc.id;
+              final bool canCustomerPay = !_isAdmin &&
+                  status == 'Accepted' &&
+                  paymentStatus != 'Paid' &&
+                  paymentStatus != 'Pending Verification';
 
               return Card(
                 margin: const EdgeInsets.only(bottom: 14),
@@ -462,6 +747,26 @@ class _OrdersPageState extends State<OrdersPage> {
                           'Customer: $userEmail',
                           style: const TextStyle(
                             color: Colors.grey,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                      if (phone.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'Phone: $phone',
+                          style: const TextStyle(
+                            color: Colors.black87,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                      if (deliveryAddress.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'Address: $deliveryAddress',
+                          style: const TextStyle(
+                            color: Colors.black87,
                             fontSize: 13,
                           ),
                         ),
@@ -572,6 +877,46 @@ class _OrdersPageState extends State<OrdersPage> {
                           fontSize: 15,
                         ),
                       ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Payment: $paymentMethod ($paymentStatus)',
+                        style: TextStyle(
+                          color: paymentStatus == 'Paid'
+                              ? Colors.green.shade700
+                              : Colors.black87,
+                          fontWeight: FontWeight.w500,
+                          fontSize: 13,
+                        ),
+                      ),
+                      if (paymentNote.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'Note: $paymentNote',
+                          style: const TextStyle(
+                            color: Colors.grey,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                      if (canCustomerPay) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            onPressed: () => _showCustomerPaymentDialog(
+                              context,
+                              doc.reference,
+                              totalAmount,
+                            ),
+                            icon: const Icon(Icons.payment),
+                            label: Text('Pay Now ($totalAmount MMK)'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.deepOrange,
+                              foregroundColor: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
                       if (_isAdmin) ...[
                         const SizedBox(height: 12),
                         SizedBox(
@@ -583,6 +928,7 @@ class _OrdersPageState extends State<OrdersPage> {
                                       context,
                                       doc.reference,
                                       items,
+                                      paymentStatus,
                                     ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.green,
@@ -591,7 +937,183 @@ class _OrdersPageState extends State<OrdersPage> {
                             child: const Text('Accept Remaining Order'),
                           ),
                         ),
+                        if (paymentStatus != 'Paid') ...[
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: OutlinedButton(
+                              onPressed: () =>
+                                  _markAsPaidByAdmin(context, doc.reference),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.green.shade700,
+                                side: BorderSide(color: Colors.green.shade700),
+                              ),
+                              child: const Text('Mark as Paid'),
+                            ),
+                          ),
+                        ],
                       ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class PaymentHistoryPage extends StatelessWidget {
+  final String userId;
+  final bool isAdmin;
+
+  const PaymentHistoryPage({
+    super.key,
+    required this.userId,
+    required this.isAdmin,
+  });
+
+  String _formatTimestamp(dynamic ts) {
+    if (ts is! Timestamp) return 'Just now';
+    final dt = ts.toDate().toLocal();
+    final day = dt.day.toString().padLeft(2, '0');
+    final month = dt.month.toString().padLeft(2, '0');
+    final year = dt.year.toString();
+    final hour = dt.hour.toString().padLeft(2, '0');
+    final minute = dt.minute.toString().padLeft(2, '0');
+    return '$day/$month/$year $hour:$minute';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stream = isAdmin
+        ? FirebaseFirestore.instance.collection('orders').snapshots()
+        : FirebaseFirestore.instance
+            .collection('orders')
+            .where('userId', isEqualTo: userId)
+            .snapshots();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Payment History'),
+        backgroundColor: Colors.deepOrange,
+        foregroundColor: Colors.white,
+      ),
+      body: StreamBuilder(
+        stream: stream,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(color: Colors.deepOrange),
+            );
+          }
+
+          final rawDocs = (snapshot.data as QuerySnapshot?)?.docs ?? [];
+          final docs = rawDocs.where((doc) {
+            final data = doc.data() as Map<String, dynamic>;
+            final String pStatus =
+                (data['paymentStatus'] ?? 'Awaiting Admin Approval').toString();
+            return pStatus != 'Awaiting Admin Approval';
+          }).toList();
+
+          if (docs.isEmpty) {
+            return const Center(
+              child: Text(
+                'No payment history yet!',
+                style: TextStyle(fontSize: 16, color: Colors.grey),
+              ),
+            );
+          }
+
+          return ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: docs.length,
+            itemBuilder: (context, index) {
+              final doc = docs[index];
+              final data = doc.data() as Map<String, dynamic>;
+              final String shortId =
+                  doc.id.length >= 6 ? doc.id.substring(0, 6) : doc.id;
+              final int totalAmount = (data['totalAmount'] as int?) ?? 0;
+              final String paymentMethod =
+                  (data['paymentMethod'] ?? 'Not Selected').toString();
+              final String paymentStatus =
+                  (data['paymentStatus'] ?? '').toString();
+              final String paymentNote = (data['paymentNote'] ?? '').toString();
+              final String userEmail = (data['userEmail'] ?? '').toString();
+              final String timeText =
+                  _formatTimestamp(data['paidAt'] ?? data['createdAt']);
+              final bool isPaid = paymentStatus == 'Paid';
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Order #$shortId • $paymentMethod',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                          ),
+                          Text(
+                            paymentStatus,
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: isPaid
+                                  ? Colors.green.shade700
+                                  : Colors.deepOrange,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Amount: $totalAmount MMK',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                      if (isAdmin && userEmail.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'Customer: $userEmail',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ],
+                      if (paymentNote.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'Note: $paymentNote',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 4),
+                      Text(
+                        timeText,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
                     ],
                   ),
                 ),
