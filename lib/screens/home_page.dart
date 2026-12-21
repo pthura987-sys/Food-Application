@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+
 import 'login_page.dart';
 import 'food_detail_page.dart';
 import 'orders_page.dart';
@@ -34,14 +35,16 @@ class _HomePageState extends State<HomePage> {
       'category': 'Fast Food',
       'price': '3500 MMK',
       'icon': '🍔',
-      'description': 'Juicy beef patty with melted cheddar cheese and fresh veggies.',
+      'description':
+          'Juicy beef patty with melted cheddar cheese and fresh veggies.',
     },
     {
       'name': 'Crispy Fried Chicken',
       'category': 'Chicken',
       'price': '4000 MMK',
       'icon': '🍗',
-      'description': 'Golden crunchy fried chicken seasoned with special spices.',
+      'description':
+          'Golden crunchy fried chicken seasoned with special spices.',
     },
     {
       'name': 'Chicken Noodle Soup',
@@ -62,7 +65,8 @@ class _HomePageState extends State<HomePage> {
       'category': 'Japanese Food',
       'price': '6500 MMK',
       'icon': '🍣',
-      'description': 'Fresh salmon sushi rolls served with soy sauce and wasabi.',
+      'description':
+          'Fresh salmon sushi rolls served with soy sauce and wasabi.',
     },
     {
       'name': 'French Fries',
@@ -81,7 +85,7 @@ class _HomePageState extends State<HomePage> {
 
   User? get _currentUser => FirebaseAuth.instance.currentUser;
 
-  get _cartCollection {
+  CollectionReference<Map<String, dynamic>>? get _cartCollection {
     final user = _currentUser;
     if (user == null) return null;
     return _firestore.collection('users').doc(user.uid).collection('cart');
@@ -127,7 +131,7 @@ class _HomePageState extends State<HomePage> {
     return unit * qty;
   }
 
-  get filteredFoods {
+  List<Map<String, String>> get filteredFoods {
     final query = searchController.text.trim().toLowerCase();
 
     return foods.where((food) {
@@ -137,7 +141,8 @@ class _HomePageState extends State<HomePage> {
 
       final matchesCategory =
           selectedCategory == null || category == selectedCategory;
-      final matchesSearch = query.isEmpty ||
+      final matchesSearch =
+          query.isEmpty ||
           name.contains(query) ||
           category.toLowerCase().contains(query) ||
           description.contains(query);
@@ -159,6 +164,10 @@ class _HomePageState extends State<HomePage> {
       } else {
         selectedCategory = categoryName;
       }
+      if (selectedIndex == 0) {
+        searchController.clear();
+        selectedIndex = 1;
+      }
     });
   }
 
@@ -172,9 +181,7 @@ class _HomePageState extends State<HomePage> {
     };
     await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => FoodDetailPage(food: stringFood),
-      ),
+      MaterialPageRoute(builder: (context) => FoodDetailPage(food: stringFood)),
     );
   }
 
@@ -300,10 +307,11 @@ class _HomePageState extends State<HomePage> {
       await batch.commit();
 
       if (!mounted) return;
+      if (!sheetContext.mounted) return;
       if (Navigator.canPop(sheetContext)) {
         Navigator.pop(sheetContext);
       }
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(sheetContext).showSnackBar(
         const SnackBar(
           content: Text(
             'Order placed! Waiting for shop/admin acceptance before payment.',
@@ -316,7 +324,8 @@ class _HomePageState extends State<HomePage> {
         setSubmitting(false);
       });
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      if (!sheetContext.mounted) return;
+      ScaffoldMessenger.of(sheetContext).showSnackBar(
         SnackBar(
           content: Text('Failed to place order: $e'),
           duration: const Duration(seconds: 2),
@@ -352,7 +361,9 @@ class _HomePageState extends State<HomePage> {
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
                   child: StreamBuilder(
-                    stream: cartRef.orderBy('addedAt', descending: true).snapshots(),
+                    stream: cartRef
+                        .orderBy('addedAt', descending: true)
+                        .snapshots(),
                     builder: (context, snapshot) {
                       if (snapshot.connectionState == ConnectionState.waiting &&
                           !isSubmittingOrder) {
@@ -370,8 +381,9 @@ class _HomePageState extends State<HomePage> {
                           (snapshot.data as QuerySnapshot?)?.docs ?? [];
                       int totalAmount = 0;
                       for (final doc in docs) {
-                        totalAmount +=
-                            _getItemTotalPrice(Map.from(doc.data() as Map));
+                        totalAmount += _getItemTotalPrice(
+                          Map.from(doc.data() as Map),
+                        );
                       }
 
                       if (docs.isEmpty && !isSubmittingOrder) {
@@ -477,10 +489,7 @@ class _HomePageState extends State<HomePage> {
                           const SizedBox(height: 8),
                           const Text(
                             'Payment will be available after shop accepts your order.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey,
-                            ),
+                            style: TextStyle(fontSize: 12, color: Colors.grey),
                           ),
                           const SizedBox(height: 10),
                           Row(
@@ -511,11 +520,11 @@ class _HomePageState extends State<HomePage> {
                               onPressed: isSubmittingOrder
                                   ? null
                                   : () => _placeOrder(
-                                        sheetContext,
-                                        docs,
-                                        setSheetState,
-                                        (val) => isSubmittingOrder = val,
-                                      ),
+                                      sheetContext,
+                                      docs,
+                                      setSheetState,
+                                      (val) => isSubmittingOrder = val,
+                                    ),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: Colors.deepOrange,
                                 foregroundColor: Colors.white,
@@ -565,22 +574,34 @@ class _HomePageState extends State<HomePage> {
 
   Widget buildFoodCard(Map food) {
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: 14),
+      elevation: 0,
+      color: Colors.white,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: Colors.grey.shade200),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(18),
         onTap: () => openFoodDetail(food),
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(14),
           child: Row(
             children: [
-              Text(
-                (food['icon'] ?? '🍽️').toString(),
-                style: const TextStyle(fontSize: 36),
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  (food['icon'] ?? '🍽️').toString(),
+                  style: const TextStyle(fontSize: 38),
+                ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -588,37 +609,38 @@ class _HomePageState extends State<HomePage> {
                     Text(
                       (food['name'] ?? '').toString(),
                       style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       (food['category'] ?? '').toString(),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: Colors.grey,
-                      ),
+                      style: const TextStyle(fontSize: 13, color: Colors.grey),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       (food['price'] ?? '').toString(),
                       style: const TextStyle(
                         fontSize: 15,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w800,
                         color: Colors.deepOrange,
                       ),
                     ),
                   ],
                 ),
               ),
-              ElevatedButton(
+              IconButton.filled(
                 onPressed: () => addToCartFirestore(food),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.deepOrange,
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0xFFFF7043),
                   foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
-                child: const Text('Add to Cart'),
+                tooltip: 'Add to Cart',
+                icon: const Icon(Icons.add_rounded),
               ),
             ],
           ),
@@ -649,10 +671,7 @@ class _HomePageState extends State<HomePage> {
           selectedCategory != null
               ? '$selectedCategory (${results.length})'
               : 'Search Results (${results.length})',
-          style: const TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-          ),
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 12),
         ...results.map((food) => buildFoodCard(food as Map)),
@@ -669,10 +688,7 @@ class _HomePageState extends State<HomePage> {
           children: [
             const Text(
               'Categories',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
             if (selectedCategory != null)
               TextButton(
@@ -776,14 +792,108 @@ class _HomePageState extends State<HomePage> {
           else ...[
             const Text(
               'Popular Foods',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
             ...foods.map((food) => buildFoodCard(food)),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget buildHomePage() {
+    final user = _currentUser;
+    final displayName =
+        user?.email?.split('@').first.replaceAll('.', ' ').trim() ??
+        'Food Lover';
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Hello, ${displayName.isEmpty ? 'Food Lover' : displayName}',
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'What would you like to eat today?',
+            style: TextStyle(fontSize: 15, color: Colors.grey),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFFFF7043), Color(0xFFFFA726)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Good food,\ngood mood!',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 25,
+                          height: 1.1,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      SizedBox(height: 8),
+                      Text(
+                        'Fresh meals delivered with care',
+                        style: TextStyle(color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  width: 82,
+                  height: 82,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Text('🍱', style: TextStyle(fontSize: 46)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          buildCategories(),
+          const SizedBox(height: 24),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Popular Today',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    selectedCategory = null;
+                    searchController.clear();
+                    selectedIndex = 1;
+                  });
+                },
+                child: const Text('View Menu'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ...foods.take(3).map((food) => buildFoodCard(food)),
         ],
       ),
     );
@@ -851,9 +961,10 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final user = _currentUser;
     final cartRef = _cartCollection;
+    const pageTitles = ['Home', 'Menu', 'Contact', 'About'];
 
     final pages = [
-      buildFoodContent(),
+      buildHomePage(),
       buildFoodContent(),
       buildContactPage(),
       buildAboutPage(),
@@ -864,12 +975,9 @@ class _HomePageState extends State<HomePage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Food App'),
+            Text(pageTitles[selectedIndex]),
             if (user?.email != null)
-              Text(
-                user!.email!,
-                style: const TextStyle(fontSize: 12),
-              ),
+              Text(user!.email!, style: const TextStyle(fontSize: 12)),
           ],
         ),
         backgroundColor: Colors.deepOrange,
@@ -879,9 +987,7 @@ class _HomePageState extends State<HomePage> {
             onPressed: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (context) => const OrdersPage(),
-                ),
+                MaterialPageRoute(builder: (context) => const OrdersPage()),
               );
             },
             tooltip: 'Orders',
@@ -891,7 +997,8 @@ class _HomePageState extends State<HomePage> {
             StreamBuilder(
               stream: cartRef.snapshots(),
               builder: (context, snapshot) {
-                final count = (snapshot.data as QuerySnapshot?)?.docs.length ?? 0;
+                final count =
+                    (snapshot.data as QuerySnapshot?)?.docs.length ?? 0;
                 return IconButton(
                   onPressed: _openCartSheet,
                   icon: Badge(
@@ -915,29 +1022,19 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       body: pages[selectedIndex],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: selectedIndex,
-        onTap: onItemTapped,
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: Colors.deepOrange,
-        unselectedItemColor: Colors.grey,
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.home),
-            label: 'Home',
-          ),
-          BottomNavigationBarItem(
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: selectedIndex,
+        onDestinationSelected: onItemTapped,
+        backgroundColor: Colors.white,
+        indicatorColor: Colors.deepOrange.withValues(alpha: 0.12),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.home), label: 'Home'),
+          NavigationDestination(
             icon: Icon(Icons.restaurant_menu),
             label: 'Menu',
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.phone),
-            label: 'Contact',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.info),
-            label: 'About',
-          ),
+          NavigationDestination(icon: Icon(Icons.phone), label: 'Contact'),
+          NavigationDestination(icon: Icon(Icons.info), label: 'About'),
         ],
       ),
     );

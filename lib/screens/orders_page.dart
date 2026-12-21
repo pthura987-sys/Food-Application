@@ -39,8 +39,7 @@ class _OrdersPageState extends State<OrdersPage> {
           .doc(user.uid)
           .get();
       final data = doc.data();
-      final loadedRole =
-          (data?['role'] ?? 'customer').toString().toLowerCase();
+      final loadedRole = (data?['role'] ?? 'customer').toString().toLowerCase();
 
       if (mounted) {
         setState(() {
@@ -110,8 +109,9 @@ class _OrdersPageState extends State<OrdersPage> {
     }).toList();
 
     final int newTotal = _calculateAcceptedTotal(updatedItems);
-    final String nextPaymentStatus =
-        currentPaymentStatus == 'Paid' ? 'Paid' : 'Ready to Pay';
+    final String nextPaymentStatus = currentPaymentStatus == 'Paid'
+        ? 'Paid'
+        : 'Ready to Pay';
 
     try {
       await orderRef.update({
@@ -131,9 +131,8 @@ class _OrdersPageState extends State<OrdersPage> {
       );
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to accept order: $e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Failed to accept order: $e')));
     }
   }
 
@@ -175,9 +174,9 @@ class _OrdersPageState extends State<OrdersPage> {
         );
       } catch (e) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to restore item: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to restore item: $e')));
       }
       return;
     }
@@ -261,9 +260,8 @@ class _OrdersPageState extends State<OrdersPage> {
       );
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to reject item: $e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Failed to reject item: $e')));
     }
   }
 
@@ -454,8 +452,9 @@ class _OrdersPageState extends State<OrdersPage> {
     final String newPaymentStatus = selectedMethod == 'Cash on Delivery'
         ? 'Unpaid (COD)'
         : 'Pending Verification';
-    final String shopPhone =
-        selectedMethod == 'KBZPay' ? '09123456789' : '09987654321';
+    final String shopPhone = selectedMethod == 'KBZPay'
+        ? '09123456789'
+        : '09987654321';
 
     try {
       await orderRef.update({
@@ -483,9 +482,9 @@ class _OrdersPageState extends State<OrdersPage> {
       }
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to submit payment: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to submit payment: $e')));
     }
   }
 
@@ -560,9 +559,8 @@ class _OrdersPageState extends State<OrdersPage> {
       );
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to delete order: $e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Failed to delete order: $e')));
     }
   }
 
@@ -590,9 +588,7 @@ class _OrdersPageState extends State<OrdersPage> {
           backgroundColor: Colors.deepOrange,
           foregroundColor: Colors.white,
         ),
-        body: const Center(
-          child: Text('Please login first to view orders.'),
-        ),
+        body: const Center(child: Text('Please login first to view orders.')),
       );
     }
 
@@ -612,9 +608,9 @@ class _OrdersPageState extends State<OrdersPage> {
     final ordersStream = _isAdmin
         ? FirebaseFirestore.instance.collection('orders').snapshots()
         : FirebaseFirestore.instance
-            .collection('orders')
-            .where('userId', isEqualTo: user.uid)
-            .snapshots();
+              .collection('orders')
+              .where('userId', isEqualTo: user.uid)
+              .snapshots();
 
     return Scaffold(
       appBar: AppBar(
@@ -629,10 +625,8 @@ class _OrdersPageState extends State<OrdersPage> {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (context) => PaymentHistoryPage(
-                    userId: user.uid,
-                    isAdmin: _isAdmin,
-                  ),
+                  builder: (context) =>
+                      PaymentHistoryPage(userId: user.uid, isAdmin: _isAdmin),
                 ),
               );
             },
@@ -669,19 +663,20 @@ class _OrdersPageState extends State<OrdersPage> {
               final String status = (data['status'] ?? 'Pending').toString();
               final String userEmail = (data['userEmail'] ?? '').toString();
               final String phone = (data['phone'] ?? '').toString();
-              final String deliveryAddress =
-                  (data['deliveryAddress'] ?? '').toString();
+              final String deliveryAddress = (data['deliveryAddress'] ?? '')
+                  .toString();
               final String paymentMethod =
                   (data['paymentMethod'] ?? 'Not Selected').toString();
               final String paymentStatus =
-                  (data['paymentStatus'] ?? 'Awaiting Admin Approval').toString();
-              final String paymentNote =
-                  (data['paymentNote'] ?? '').toString();
+                  (data['paymentStatus'] ?? 'Awaiting Admin Approval')
+                      .toString();
+              final String paymentNote = (data['paymentNote'] ?? '').toString();
               final Color statusColor = _getStatusColor(status);
               final String shortId = doc.id.length >= 6
                   ? doc.id.substring(0, 6)
                   : doc.id;
-              final bool canCustomerPay = !_isAdmin &&
+              final bool canCustomerPay =
+                  !_isAdmin &&
                   status == 'Accepted' &&
                   paymentStatus != 'Paid' &&
                   paymentStatus != 'Pending Verification';
@@ -715,7 +710,7 @@ class _OrdersPageState extends State<OrdersPage> {
                                   vertical: 4,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: statusColor.withOpacity(0.1),
+                                  color: statusColor.withValues(alpha: 0.1),
                                   borderRadius: BorderRadius.circular(8),
                                   border: Border.all(color: statusColor),
                                 ),
@@ -729,8 +724,11 @@ class _OrdersPageState extends State<OrdersPage> {
                                 ),
                               ),
                               IconButton(
-                                onPressed: () =>
-                                    _deleteOrder(context, doc.reference, shortId),
+                                onPressed: () => _deleteOrder(
+                                  context,
+                                  doc.reference,
+                                  shortId,
+                                ),
                                 tooltip: 'Delete Order',
                                 icon: const Icon(
                                   Icons.delete_outline,
@@ -786,8 +784,8 @@ class _OrdersPageState extends State<OrdersPage> {
                         final int qty = (map['quantity'] as int?) ?? 1;
                         final int itemTotal = (map['totalPrice'] as int?) ?? 0;
                         final bool isItemRejected = map['rejected'] == true;
-                        final String itemReason =
-                            (map['rejectReason'] ?? '').toString();
+                        final String itemReason = (map['rejectReason'] ?? '')
+                            .toString();
 
                         return Container(
                           margin: const EdgeInsets.only(bottom: 8),
@@ -845,7 +843,9 @@ class _OrdersPageState extends State<OrdersPage> {
                                             MaterialTapTargetSize.shrinkWrap,
                                       ),
                                       child: Text(
-                                        isItemRejected ? 'Undo Reject' : 'Reject',
+                                        isItemRejected
+                                            ? 'Undo Reject'
+                                            : 'Reject',
                                         style: const TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.bold,
@@ -925,11 +925,11 @@ class _OrdersPageState extends State<OrdersPage> {
                             onPressed: status == 'Accepted'
                                 ? null
                                 : () => _acceptEntireOrder(
-                                      context,
-                                      doc.reference,
-                                      items,
-                                      paymentStatus,
-                                    ),
+                                    context,
+                                    doc.reference,
+                                    items,
+                                    paymentStatus,
+                                  ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.green,
                               foregroundColor: Colors.white,
@@ -991,9 +991,9 @@ class PaymentHistoryPage extends StatelessWidget {
     final stream = isAdmin
         ? FirebaseFirestore.instance.collection('orders').snapshots()
         : FirebaseFirestore.instance
-            .collection('orders')
-            .where('userId', isEqualTo: userId)
-            .snapshots();
+              .collection('orders')
+              .where('userId', isEqualTo: userId)
+              .snapshots();
 
     return Scaffold(
       appBar: AppBar(
@@ -1033,17 +1033,19 @@ class PaymentHistoryPage extends StatelessWidget {
             itemBuilder: (context, index) {
               final doc = docs[index];
               final data = doc.data() as Map<String, dynamic>;
-              final String shortId =
-                  doc.id.length >= 6 ? doc.id.substring(0, 6) : doc.id;
+              final String shortId = doc.id.length >= 6
+                  ? doc.id.substring(0, 6)
+                  : doc.id;
               final int totalAmount = (data['totalAmount'] as int?) ?? 0;
               final String paymentMethod =
                   (data['paymentMethod'] ?? 'Not Selected').toString();
-              final String paymentStatus =
-                  (data['paymentStatus'] ?? '').toString();
+              final String paymentStatus = (data['paymentStatus'] ?? '')
+                  .toString();
               final String paymentNote = (data['paymentNote'] ?? '').toString();
               final String userEmail = (data['userEmail'] ?? '').toString();
-              final String timeText =
-                  _formatTimestamp(data['paidAt'] ?? data['createdAt']);
+              final String timeText = _formatTimestamp(
+                data['paidAt'] ?? data['createdAt'],
+              );
               final bool isPaid = paymentStatus == 'Paid';
 
               return Card(

@@ -1,4 +1,4 @@
-# my_first_app
+# food_ordering_app
 
 A new Flutter project.
 
