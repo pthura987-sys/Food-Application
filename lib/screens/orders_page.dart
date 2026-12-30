@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:url_launcher/url_launcher.dart';
+
+import 'payment_dialog.dart';
 
 class OrdersPage extends StatefulWidget {
   const OrdersPage({super.key});
@@ -262,229 +262,6 @@ class _OrdersPageState extends State<OrdersPage> {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Failed to reject item: $e')));
-    }
-  }
-
-  Future<void> _launchPaymentApp(
-    BuildContext context,
-    String method,
-    String shopPhone,
-    int totalAmount,
-  ) async {
-    await Clipboard.setData(ClipboardData(text: shopPhone));
-
-    Uri? appUri;
-    if (method == 'KBZPay') {
-      appUri = Uri.parse('kbzpay://');
-    } else if (method == 'WavePay') {
-      appUri = Uri.parse('wavepay://');
-    }
-
-    if (appUri != null) {
-      try {
-        final bool launched = await launchUrl(
-          appUri,
-          mode: LaunchMode.externalApplication,
-        );
-        if (!launched && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                '$method app not found. Phone ($shopPhone) copied! Amount: $totalAmount MMK',
-              ),
-              duration: const Duration(seconds: 3),
-            ),
-          );
-        }
-      } catch (_) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Could not open $method. Shop phone ($shopPhone) copied to clipboard!',
-              ),
-              duration: const Duration(seconds: 3),
-            ),
-          );
-        }
-      }
-    }
-  }
-
-  Future<void> _showCustomerPaymentDialog(
-    BuildContext context,
-    DocumentReference orderRef,
-    int totalAmount,
-  ) async {
-    String selectedMethod = 'KBZPay';
-    final noteController = TextEditingController();
-
-    final paymentOptions = [
-      {
-        'name': 'KBZPay',
-        'subtitle': 'Mobile Wallet • 09-979799628',
-        'icon': Icons.account_balance_wallet,
-      },
-      {
-        'name': 'WavePay',
-        'subtitle': 'Mobile Wallet • 09-979799628',
-        'icon': Icons.phone_android,
-      },
-      {
-        'name': 'Cash on Delivery',
-        'subtitle': 'Pay cash when food arrives',
-        'icon': Icons.payments_outlined,
-      },
-    ];
-
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              title: const Text('Select Payment Option'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Total Amount: $totalAmount MMK',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: Colors.deepOrange,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    ...paymentOptions.map((opt) {
-                      final String name = opt['name'].toString();
-                      final String subtitle = opt['subtitle'].toString();
-                      final IconData iconData = opt['icon'] as IconData;
-                      final bool isSelected = selectedMethod == name;
-
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? Colors.orange.shade50
-                              : Colors.grey.shade50,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isSelected
-                                ? Colors.deepOrange
-                                : Colors.grey.shade300,
-                            width: isSelected ? 1.5 : 1,
-                          ),
-                        ),
-                        child: ListTile(
-                          dense: true,
-                          leading: Icon(
-                            iconData,
-                            color: isSelected
-                                ? Colors.deepOrange
-                                : Colors.grey.shade700,
-                          ),
-                          title: Text(
-                            name,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Text(
-                            subtitle,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: Icon(
-                            isSelected
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_off,
-                            color: isSelected ? Colors.deepOrange : Colors.grey,
-                          ),
-                          onTap: () {
-                            setDialogState(() {
-                              selectedMethod = name;
-                            });
-                          },
-                        ),
-                      );
-                    }),
-                    if (selectedMethod != 'Cash on Delivery') ...[
-                      const SizedBox(height: 6),
-                      TextField(
-                        controller: noteController,
-                        decoration: InputDecoration(
-                          hintText: 'Last 4 digits / transaction note',
-                          isDense: true,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
-                  child: const Text('Cancel'),
-                ),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(dialogContext, true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.deepOrange,
-                    foregroundColor: Colors.white,
-                  ),
-                  child: const Text('Confirm Payment'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    final String note = noteController.text.trim();
-    noteController.dispose();
-
-    if (confirmed != true) return;
-
-    final String newPaymentStatus = selectedMethod == 'Cash on Delivery'
-        ? 'Unpaid (COD)'
-        : 'Pending Verification';
-    final String shopPhone = selectedMethod == 'KBZPay'
-        ? '09123456789'
-        : '09987654321';
-
-    try {
-      await orderRef.update({
-        'paymentMethod': selectedMethod,
-        'paymentStatus': newPaymentStatus,
-        'paymentNote': note,
-        'paidAt': FieldValue.serverTimestamp(),
-      });
-
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Payment submitted via $selectedMethod!'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
-
-      if (selectedMethod == 'KBZPay' || selectedMethod == 'WavePay') {
-        await _launchPaymentApp(
-          context,
-          selectedMethod,
-          shopPhone,
-          totalAmount,
-        );
-      }
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to submit payment: $e')));
     }
   }
 
@@ -903,7 +680,7 @@ class _OrdersPageState extends State<OrdersPage> {
                         SizedBox(
                           width: double.infinity,
                           child: ElevatedButton.icon(
-                            onPressed: () => _showCustomerPaymentDialog(
+                            onPressed: () => showOrderPaymentDialog(
                               context,
                               doc.reference,
                               totalAmount,
@@ -1013,9 +790,13 @@ class PaymentHistoryPage extends StatelessWidget {
           final rawDocs = (snapshot.data as QuerySnapshot?)?.docs ?? [];
           final docs = rawDocs.where((doc) {
             final data = doc.data() as Map<String, dynamic>;
-            final String pStatus =
+            final paymentStatus =
                 (data['paymentStatus'] ?? 'Awaiting Admin Approval').toString();
-            return pStatus != 'Awaiting Admin Approval';
+            return const {
+              'Pending Verification',
+              'Paid',
+              'Unpaid (COD)',
+            }.contains(paymentStatus);
           }).toList();
 
           if (docs.isEmpty) {
@@ -1044,7 +825,9 @@ class PaymentHistoryPage extends StatelessWidget {
               final String paymentNote = (data['paymentNote'] ?? '').toString();
               final String userEmail = (data['userEmail'] ?? '').toString();
               final String timeText = _formatTimestamp(
-                data['paidAt'] ?? data['createdAt'],
+                data['paidAt'] ??
+                    data['paymentSubmittedAt'] ??
+                    data['createdAt'],
               );
               final bool isPaid = paymentStatus == 'Paid';
 

@@ -17,6 +17,9 @@ order တင်ခြင်းများ ပြုလုပ်နိုင်�
 
 ### Home နှင့် Menu
 - Home, Menu, Contact နှင့် About navigation
+- Menu ကို Firestore မှ အချိန်နှင့်တစ်ပြေးညီ ဖတ်ရှုခြင်း
+- Admin/Shop သည် menu item များကို ကြည့်ခြင်း၊ ထည့်ခြင်း၊ ပြင်ခြင်းနှင့် ဖျက်ခြင်း ပြုလုပ်နိုင်ခြင်း
+- Admin/Shop အတွက် cart/order တင်ခြင်းကို ပိတ်ထားခြင်း
 - အစားအသောက် category များ: Fast Food, Chicken, Asian Food, Dessert, Japanese Food
 - အစားအသောက်အမည်၊ category သို့မဟုတ် description ဖြင့် search လုပ်ခြင်း
 - Category တစ်ခုကို filter လုပ်ပြီး ရှာဖွေနိုင်ခြင်း
@@ -42,12 +45,17 @@ order တင်ခြင်းများ ပြုလုပ်နိုင်�
 
 ### Payment
 - Shop accept လုပ်ပြီးမှ customer သည် payment ရွေးချယ်နိုင်ခြင်း
+- Customer app ဖွင့်ထားပြီး online ဖြစ်နေစဉ် order accept လုပ်ပါက payment ရွေးချယ်ရန် dialog အလိုအလျောက်ပေါ်ခြင်း
 - Payment options:
   - KBZPay
   - WavePay
   - Cash on Delivery
-- KBZPay/WavePay ကို external app ထဲမှ ဖွင့်နိုင်ခြင်း
+- Admin သတ်မှတ်ထားသော KBZPay/WavePay account သို့ external wallet app မှ manual transfer ပြုလုပ်နိုင်ခြင်း
 - Transaction note/last digits မှတ်တမ်းထည့်ခြင်း
+- Customer သည် Home page မှ Payment History ကို တိုက်ရိုက်ကြည့်နိုင်ခြင်း
+- Admin/Shop သည် payment history အားလုံးကို၊ customer သည် မိမိ၏ payment history ကိုသာ ကြည့်နိုင်ခြင်း
+- Wallet transfer များကို Admin/Shop က ကိုယ်တိုင်စစ်ဆေးပြီးမှ Paid အဖြစ် အတည်ပြုခြင်း
+- App ပိတ်ထားချိန် သို့မဟုတ် background တွင် push alert ပေးရန် Firebase Cloud Messaging/Functions ထပ်လိုအပ်ခြင်း
 - Payment status: `Awaiting Admin Approval`, `Ready to Pay`,
   `Pending Verification`, `Unpaid (COD)` နှင့် `Paid`
 - Admin/Shop အနေဖြင့် payment ကို `Paid` အဖြစ် mark လုပ်နိုင်ခြင်း
@@ -57,6 +65,7 @@ order တင်ခြင်းများ ပြုလုပ်နိုင်�
 
 | Package | အသုံးပြုချက် |
 | --- | --- |
+| `android_intent_plus` | Android တွင် KBZPay/WavePay app ကို တိုက်ရိုက်ဖွင့်ခြင်း |
 | `firebase_core` | Firebase project initialize လုပ်ခြင်း |
 | `firebase_auth` | Email/password authentication |
 | `cloud_firestore` | Users, cart, orders နှင့် payment data |
@@ -154,7 +163,40 @@ rejectReason
 createdAt
 updatedAt
 paidAt
+paymentSubmittedAt
 ```
+
+### `menu/{menuItemId}`
+
+```text
+name
+category
+price
+unitPrice
+description
+icon
+createdAt
+updatedAt
+```
+
+Menu collection ဗလာဖြစ်နေချိန် Admin/Shop ပထမဆုံးဝင်ပါက မူလ menu item များကို
+`appSettings/menuInitialization` မှတ်တမ်းဖြင့် တစ်ကြိမ်သာ အလိုအလျောက်
+စတင်ထည့်သွင်းပေးမည်။
+
+### `appSettings/paymentAccounts`
+
+```text
+KBZPay.accountName
+KBZPay.phone
+WavePay.accountName
+WavePay.phone
+updatedAt
+```
+
+Admin/Shop သည် Menu စာမျက်နှာရှိ wallet icon မှ ဤ account အချက်အလက်များကို
+သတ်မှတ်နိုင်သည်။ အချက်အလက်မသတ်မှတ်ရသေးသော wallet ကို customer payment ရွေးချယ်မှုတွင်
+မပြပါ။ လက်ရှိ wallet integration သည် manual transfer နှင့် admin verification ဖြစ်ပြီး
+အလိုအလျောက်ငွေလက်ခံအတည်ပြုသော payment gateway မဟုတ်ပါ။
 
 `items` array တစ်ခုချင်းတွင် အောက်ပါ field များပါဝင်သည်။
 

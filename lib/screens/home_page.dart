@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -5,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'login_page.dart';
 import 'food_detail_page.dart';
 import 'orders_page.dart';
+import 'payment_dialog.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -17,6 +20,15 @@ class _HomePageState extends State<HomePage> {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   int selectedIndex = 0;
   String? selectedCategory;
+  String _role = '';
+  bool _isLoadingRole = true;
+  bool _defaultMenuSeedAttempted = false;
+  bool _isShowingPaymentPrompt = false;
+  final Set<String> _promptedOrderIds = {};
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>>
+  _pendingPaymentPrompts = [];
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _ordersSubscription;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _menuStream;
   final TextEditingController searchController = TextEditingController();
   final TextEditingController phoneController = TextEditingController();
   final TextEditingController addressController = TextEditingController();
@@ -29,7 +41,7 @@ class _HomePageState extends State<HomePage> {
     {'name': 'Japanese Food', 'icon': '🍣'},
   ];
 
-  final foods = [
+  final defaultFoods = [
     {
       'name': 'Cheese Burger',
       'category': 'Fast Food',
@@ -80,15 +92,105 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _menuStream = _firestore.collection('menu').snapshots();
+    _loadUserRole();
     _loadSavedCustomerInfo();
   }
 
   User? get _currentUser => FirebaseAuth.instance.currentUser;
 
+  bool get _isAdmin => _role == 'admin' || _role == 'shop';
+
   CollectionReference<Map<String, dynamic>>? get _cartCollection {
     final user = _currentUser;
-    if (user == null) return null;
+    if (user == null || _isLoadingRole || _role != 'customer') return null;
     return _firestore.collection('users').doc(user.uid).collection('cart');
+  }
+
+  Future<void> _loadUserRole() async {
+    final user = _currentUser;
+    if (user == null) {
+      if (mounted) setState(() => _isLoadingRole = false);
+      return;
+    }
+
+    Object? roleLoadError;
+    String role = '';
+    try {
+      final doc = await _firestore.collection('users').doc(user.uid).get();
+      role = (doc.data()?['role'] ?? 'customer').toString().toLowerCase();
+    } catch (error) {
+      roleLoadError = error;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _role = role;
+      _isLoadingRole = false;
+    });
+
+    if (roleLoadError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not load account role: $roleLoadError')),
+      );
+    } else if (role == 'customer') {
+      _listenForAcceptedOrders(user.uid);
+    }
+  }
+
+  void _listenForAcceptedOrders(String userId) {
+    _ordersSubscription = _firestore
+        .collection('orders')
+        .where('userId', isEqualTo: userId)
+        .snapshots()
+        .listen(
+          (snapshot) {
+            for (final order in snapshot.docs) {
+              final data = order.data();
+              if (data['status'] == 'Accepted' &&
+                  data['paymentStatus'] == 'Ready to Pay' &&
+                  _promptedOrderIds.add(order.id)) {
+                _pendingPaymentPrompts.add(order);
+              }
+            }
+            _showNextPaymentPrompt();
+          },
+          onError: (Object error) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Could not monitor order updates: $error'),
+              ),
+            );
+          },
+        );
+  }
+
+  void _showNextPaymentPrompt() {
+    if (!mounted || _isShowingPaymentPrompt || _pendingPaymentPrompts.isEmpty) {
+      return;
+    }
+
+    _isShowingPaymentPrompt = true;
+    final order = _pendingPaymentPrompts.removeAt(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _isShowingPaymentPrompt = false;
+        return;
+      }
+
+      final data = order.data();
+      try {
+        await showOrderPaymentDialog(
+          context,
+          order.reference,
+          (data['totalAmount'] as num?)?.toInt() ?? 0,
+        );
+      } finally {
+        _isShowingPaymentPrompt = false;
+        _showNextPaymentPrompt();
+      }
+    });
   }
 
   Future<void> _loadSavedCustomerInfo() async {
@@ -114,6 +216,302 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _seedDefaultMenu() async {
+    if (_defaultMenuSeedAttempted) return;
+    _defaultMenuSeedAttempted = true;
+
+    try {
+      final initializationRef = _firestore
+          .collection('appSettings')
+          .doc('menuInitialization');
+      final initialization = await initializationRef.get();
+      if (initialization.data()?['seeded'] == true) return;
+
+      final existingItems = await _firestore.collection('menu').limit(1).get();
+      final batch = _firestore.batch();
+      if (existingItems.docs.isEmpty) {
+        for (final food in defaultFoods) {
+          final id = food['name']!.toLowerCase().replaceAll(
+            RegExp(r'[^a-z0-9]+'),
+            '-',
+          );
+          final unitPrice = _parseUnitPrice(food['price']);
+          batch.set(_firestore.collection('menu').doc(id), {
+            ...food,
+            'unitPrice': unitPrice,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+      }
+      batch.set(initializationRef, {
+        'seeded': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not initialize menu: $error')),
+      );
+    }
+  }
+
+  Future<void> _showMenuItemEditor({
+    String? documentId,
+    Map<String, dynamic>? food,
+  }) async {
+    final formKey = GlobalKey<FormState>();
+    final nameController = TextEditingController(
+      text: (food?['name'] ?? '').toString(),
+    );
+    final categoryController = TextEditingController(
+      text: (food?['category'] ?? '').toString(),
+    );
+    final priceController = TextEditingController(
+      text: _parseUnitPrice(food?['price']?.toString()).toString(),
+    );
+    final iconController = TextEditingController(
+      text: (food?['icon'] ?? '🍽️').toString(),
+    );
+    final descriptionController = TextEditingController(
+      text: (food?['description'] ?? '').toString(),
+    );
+
+    final values = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(documentId == null ? 'Add Menu Item' : 'Edit Menu Item'),
+        content: SingleChildScrollView(
+          child: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: nameController,
+                  decoration: const InputDecoration(labelText: 'Name'),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Enter a name'
+                      : null,
+                ),
+                TextFormField(
+                  controller: categoryController,
+                  decoration: const InputDecoration(labelText: 'Category'),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Enter a category'
+                      : null,
+                ),
+                TextFormField(
+                  controller: priceController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Price (MMK)'),
+                  validator: (value) {
+                    final price = int.tryParse(value?.trim() ?? '');
+                    return price == null || price <= 0
+                        ? 'Enter a valid price'
+                        : null;
+                  },
+                ),
+                TextFormField(
+                  controller: iconController,
+                  decoration: const InputDecoration(labelText: 'Food icon'),
+                ),
+                TextFormField(
+                  controller: descriptionController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Description'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState?.validate() != true) return;
+              final unitPrice = int.parse(priceController.text.trim());
+              Navigator.pop(dialogContext, {
+                'name': nameController.text.trim(),
+                'category': categoryController.text.trim(),
+                'price': '$unitPrice MMK',
+                'unitPrice': unitPrice,
+                'icon': iconController.text.trim().isEmpty
+                    ? '🍽️'
+                    : iconController.text.trim(),
+                'description': descriptionController.text.trim(),
+              });
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    nameController.dispose();
+    categoryController.dispose();
+    priceController.dispose();
+    iconController.dispose();
+    descriptionController.dispose();
+    if (values == null) return;
+
+    try {
+      final docRef = documentId == null
+          ? _firestore.collection('menu').doc()
+          : _firestore.collection('menu').doc(documentId);
+      await docRef.set({
+        ...values,
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (documentId == null) 'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Menu item saved')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save menu item: $error')),
+      );
+    }
+  }
+
+  Future<void> _deleteMenuItem(String documentId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete menu item?'),
+        content: const Text('Customers will no longer see this item.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await _firestore.collection('menu').doc(documentId).delete();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Menu item deleted')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not delete menu item: $error')),
+      );
+    }
+  }
+
+  Future<void> _showPaymentAccountSettings() async {
+    final document = _firestore
+        .collection('appSettings')
+        .doc('paymentAccounts');
+    final nameControllers = <String, TextEditingController>{};
+    final phoneControllers = <String, TextEditingController>{};
+
+    try {
+      final snapshot = await document.get();
+      if (!mounted) return;
+      final data = snapshot.data() ?? <String, dynamic>{};
+      for (final method in ['KBZPay', 'WavePay']) {
+        final rawAccount = data[method];
+        final account = rawAccount is Map
+            ? Map<String, dynamic>.from(rawAccount)
+            : <String, dynamic>{};
+        nameControllers[method] = TextEditingController(
+          text: (account['accountName'] ?? '').toString(),
+        );
+        phoneControllers[method] = TextEditingController(
+          text: (account['phone'] ?? '').toString(),
+        );
+      }
+
+      final values = await showDialog<Map<String, Map<String, String>>>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Payment Accounts'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final method in ['KBZPay', 'WavePay']) ...[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      method,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  TextField(
+                    controller: nameControllers[method],
+                    decoration: const InputDecoration(
+                      labelText: 'Account holder name',
+                    ),
+                  ),
+                  TextField(
+                    controller: phoneControllers[method],
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Wallet phone number',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, {
+                for (final method in ['KBZPay', 'WavePay'])
+                  method: {
+                    'accountName': nameControllers[method]!.text.trim(),
+                    'phone': phoneControllers[method]!.text.trim(),
+                  },
+              }),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+
+      if (values == null) return;
+      await document.set({
+        ...values,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Payment accounts saved')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save payment accounts: $error')),
+      );
+    } finally {
+      for (final controller in nameControllers.values) {
+        controller.dispose();
+      }
+      for (final controller in phoneControllers.values) {
+        controller.dispose();
+      }
+    }
+  }
+
   int _parseUnitPrice(String? priceText) {
     if (priceText == null) return 0;
     final digitsOnly = priceText.replaceAll(RegExp(r'[^0-9]'), '');
@@ -131,10 +529,12 @@ class _HomePageState extends State<HomePage> {
     return unit * qty;
   }
 
-  List<Map<String, String>> get filteredFoods {
+  List<Map<String, dynamic>> filteredFoods(
+    List<Map<String, dynamic>> menuFoods,
+  ) {
     final query = searchController.text.trim().toLowerCase();
 
-    return foods.where((food) {
+    return menuFoods.where((food) {
       final name = (food['name'] ?? '').toString().toLowerCase();
       final category = (food['category'] ?? '').toString();
       final description = (food['description'] ?? '').toString().toLowerCase();
@@ -188,6 +588,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> addToCartFirestore(Map food) async {
     final user = _currentUser;
     final cartRef = _cartCollection;
+    if (_role != 'customer') return;
     if (user == null || cartRef == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -234,25 +635,23 @@ class _HomePageState extends State<HomePage> {
   Future<void> _placeOrder(
     BuildContext sheetContext,
     List docs,
+    GlobalKey<FormState> checkoutFormKey,
     void Function(void Function()) setSheetState,
     void Function(bool) setSubmitting,
   ) async {
     final user = _currentUser;
     final cartRef = _cartCollection;
-    if (user == null || cartRef == null || docs.isEmpty) return;
+    if (_role != 'customer' ||
+        user == null ||
+        cartRef == null ||
+        docs.isEmpty) {
+      return;
+    }
 
     final String phone = phoneController.text.trim();
     final String address = addressController.text.trim();
 
-    if (phone.isEmpty || address.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter your phone number and delivery address!'),
-          duration: Duration(seconds: 2),
-        ),
-      );
-      return;
-    }
+    if (checkoutFormKey.currentState?.validate() != true) return;
 
     setSheetState(() {
       setSubmitting(true);
@@ -337,9 +736,11 @@ class _HomePageState extends State<HomePage> {
   void _openCartSheet() {
     final cartRef = _cartCollection;
     if (cartRef == null) return;
+    final cartStream = cartRef.orderBy('addedAt', descending: true).snapshots();
     _loadSavedCustomerInfo();
 
     bool isSubmittingOrder = false;
+    final checkoutFormKey = GlobalKey<FormState>();
 
     showModalBottomSheet(
       context: context,
@@ -361,10 +762,20 @@ class _HomePageState extends State<HomePage> {
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
                   child: StreamBuilder(
-                    stream: cartRef
-                        .orderBy('addedAt', descending: true)
-                        .snapshots(),
+                    stream: cartStream,
                     builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return const SizedBox(
+                          height: 160,
+                          child: Center(
+                            child: Text(
+                              'Could not load your cart. Check your connection and try again.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        );
+                      }
+
                       if (snapshot.connectionState == ConnectionState.waiting &&
                           !isSubmittingOrder) {
                         return const SizedBox(
@@ -458,37 +869,65 @@ class _HomePageState extends State<HomePage> {
                           ),
                           const Divider(),
                           const SizedBox(height: 6),
-                          TextField(
-                            controller: phoneController,
-                            enabled: !isSubmittingOrder,
-                            keyboardType: TextInputType.phone,
-                            textInputAction: TextInputAction.next,
-                            decoration: InputDecoration(
-                              labelText: 'Phone Number',
-                              hintText: 'e.g. 09-979799628',
-                              prefixIcon: const Icon(Icons.phone),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          TextField(
-                            controller: addressController,
-                            enabled: !isSubmittingOrder,
-                            maxLines: 2,
-                            decoration: InputDecoration(
-                              labelText: 'Delivery Address',
-                              hintText: 'Street, Township, Building / Room no.',
-                              prefixIcon: const Icon(Icons.location_on),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
+                          Form(
+                            key: checkoutFormKey,
+                            child: Column(
+                              children: [
+                                TextFormField(
+                                  controller: phoneController,
+                                  enabled: !isSubmittingOrder,
+                                  keyboardType: TextInputType.phone,
+                                  textInputAction: TextInputAction.next,
+                                  scrollPadding: const EdgeInsets.only(
+                                    bottom: 24,
+                                  ),
+                                  validator: (value) =>
+                                      value == null || value.trim().isEmpty
+                                      ? 'Please enter your phone number'
+                                      : null,
+                                  decoration: InputDecoration(
+                                    labelText: 'Phone Number',
+                                    hintText: 'e.g. 09-979799628',
+                                    prefixIcon: const Icon(Icons.phone),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                TextFormField(
+                                  controller: addressController,
+                                  enabled: !isSubmittingOrder,
+                                  keyboardType: TextInputType.streetAddress,
+                                  textInputAction: TextInputAction.done,
+                                  textCapitalization:
+                                      TextCapitalization.sentences,
+                                  maxLines: 2,
+                                  scrollPadding: const EdgeInsets.only(
+                                    bottom: 24,
+                                  ),
+                                  validator: (value) =>
+                                      value == null || value.trim().isEmpty
+                                      ? 'Please enter your delivery address'
+                                      : null,
+                                  onFieldSubmitted: (_) =>
+                                      FocusScope.of(context).unfocus(),
+                                  decoration: InputDecoration(
+                                    labelText: 'Delivery Address',
+                                    hintText:
+                                        'Street, Township, Building / Room no.',
+                                    prefixIcon: const Icon(Icons.location_on),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                           const SizedBox(height: 8),
                           const Text(
-                            'Payment will be available after shop accepts your order.',
+                            'Payment options will appear after the shop accepts your order.',
                             style: TextStyle(fontSize: 12, color: Colors.grey),
                           ),
                           const SizedBox(height: 10),
@@ -522,6 +961,7 @@ class _HomePageState extends State<HomePage> {
                                   : () => _placeOrder(
                                       sheetContext,
                                       docs,
+                                      checkoutFormKey,
                                       setSheetState,
                                       (val) => isSubmittingOrder = val,
                                     ),
@@ -542,7 +982,7 @@ class _HomePageState extends State<HomePage> {
                                       ),
                                     )
                                   : const Text(
-                                      'Place Order',
+                                      'Submit Order',
                                       style: TextStyle(
                                         fontSize: 16,
                                         fontWeight: FontWeight.bold,
@@ -630,18 +1070,40 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ),
-              IconButton.filled(
-                onPressed: () => addToCartFirestore(food),
-                style: IconButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF7043),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+              if (_isAdmin)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      onPressed: () => _showMenuItemEditor(
+                        documentId: food['id']?.toString(),
+                        food: Map<String, dynamic>.from(food),
+                      ),
+                      tooltip: 'Edit menu item',
+                      icon: const Icon(Icons.edit_outlined),
+                    ),
+                    IconButton(
+                      onPressed: () => _deleteMenuItem(food['id'].toString()),
+                      tooltip: 'Delete menu item',
+                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                    ),
+                  ],
+                )
+              else if (_role == 'customer')
+                IconButton.filled(
+                  onPressed: () => addToCartFirestore(food),
+                  style: IconButton.styleFrom(
+                    backgroundColor: const Color(0xFFFF7043),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
-                ),
-                tooltip: 'Add to Cart',
-                icon: const Icon(Icons.add_rounded),
-              ),
+                  tooltip: 'Add to Cart',
+                  icon: const Icon(Icons.add_rounded),
+                )
+              else
+                const SizedBox.shrink(),
             ],
           ),
         ),
@@ -649,8 +1111,8 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget buildSearchResult() {
-    final results = filteredFoods as List;
+  Widget buildSearchResult(List<Map<String, dynamic>> menuFoods) {
+    final results = filteredFoods(menuFoods);
 
     if (results.isEmpty) {
       return const Center(
@@ -674,12 +1136,28 @@ class _HomePageState extends State<HomePage> {
           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 12),
-        ...results.map((food) => buildFoodCard(food as Map)),
+        ...results.map(buildFoodCard),
       ],
     );
   }
 
-  Widget buildCategories() {
+  Widget buildCategories(List<Map<String, dynamic>> menuFoods) {
+    final categoryNames = <String>{
+      ...categories.map((category) => category['name'].toString()),
+      ...menuFoods
+          .map((food) => (food['category'] ?? '').toString())
+          .where((category) => category.isNotEmpty),
+    };
+    final menuCategories = categoryNames.map((name) {
+      final existing = categories.where((category) => category['name'] == name);
+      if (existing.isNotEmpty) return existing.first;
+      final food = menuFoods.firstWhere(
+        (item) => item['category'] == name,
+        orElse: () => <String, dynamic>{},
+      );
+      return {'name': name, 'icon': (food['icon'] ?? '🍽️').toString()};
+    }).toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -706,9 +1184,9 @@ class _HomePageState extends State<HomePage> {
           height: 100,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            itemCount: categories.length,
+            itemCount: menuCategories.length,
             itemBuilder: (context, index) {
-              final cat = categories[index];
+              final cat = menuCategories[index];
               final isSelected = selectedCategory == cat['name'];
 
               return GestureDetector(
@@ -755,7 +1233,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget buildFoodContent() {
+  Widget buildFoodContent(List<Map<String, dynamic>> menuFoods) {
     final hasSearchText = searchController.text.trim().isNotEmpty;
     final hasCategory = selectedCategory != null;
 
@@ -764,6 +1242,29 @@ class _HomePageState extends State<HomePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (_isAdmin) ...[
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Manage Menu',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  onPressed: _showPaymentAccountSettings,
+                  tooltip: 'Payment accounts',
+                  icon: const Icon(Icons.account_balance_wallet_outlined),
+                ),
+                FilledButton.icon(
+                  onPressed: () => _showMenuItemEditor(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
           TextField(
             controller: searchController,
             onChanged: (_) => setState(() {}),
@@ -785,24 +1286,24 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           const SizedBox(height: 20),
-          buildCategories(),
+          buildCategories(menuFoods),
           const SizedBox(height: 20),
           if (hasSearchText || hasCategory)
-            buildSearchResult()
+            buildSearchResult(menuFoods)
           else ...[
-            const Text(
-              'Popular Foods',
+            Text(
+              _isAdmin ? 'Menu Items' : 'Popular Foods',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
-            ...foods.map((food) => buildFoodCard(food)),
+            ...menuFoods.map(buildFoodCard),
           ],
         ],
       ),
     );
   }
 
-  Widget buildHomePage() {
+  Widget buildHomePage(List<Map<String, dynamic>> menuFoods) {
     final user = _currentUser;
     final displayName =
         user?.email?.split('@').first.replaceAll('.', ' ').trim() ??
@@ -871,7 +1372,7 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           const SizedBox(height: 24),
-          buildCategories(),
+          buildCategories(menuFoods),
           const SizedBox(height: 24),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -893,7 +1394,7 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
           const SizedBox(height: 12),
-          ...foods.take(3).map((food) => buildFoodCard(food)),
+          ...menuFoods.take(3).map(buildFoodCard),
         ],
       ),
     );
@@ -951,6 +1452,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    unawaited(_ordersSubscription?.cancel());
     searchController.dispose();
     phoneController.dispose();
     addressController.dispose();
@@ -963,19 +1465,16 @@ class _HomePageState extends State<HomePage> {
     final cartRef = _cartCollection;
     const pageTitles = ['Home', 'Menu', 'Contact', 'About'];
 
-    final pages = [
-      buildHomePage(),
-      buildFoodContent(),
-      buildContactPage(),
-      buildAboutPage(),
-    ];
-
     return Scaffold(
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(pageTitles[selectedIndex]),
+            Text(
+              selectedIndex == 1 && _isAdmin
+                  ? 'Menu Management'
+                  : pageTitles[selectedIndex],
+            ),
             if (user?.email != null)
               Text(user!.email!, style: const TextStyle(fontSize: 12)),
           ],
@@ -993,7 +1492,21 @@ class _HomePageState extends State<HomePage> {
             tooltip: 'Orders',
             icon: const Icon(Icons.receipt_long),
           ),
-          if (cartRef != null)
+          if (user != null && !_isLoadingRole)
+            IconButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        PaymentHistoryPage(userId: user.uid, isAdmin: _isAdmin),
+                  ),
+                );
+              },
+              tooltip: 'Payment History',
+              icon: const Icon(Icons.history),
+            ),
+          if (cartRef != null && _role == 'customer')
             StreamBuilder(
               stream: cartRef.snapshots(),
               builder: (context, snapshot) {
@@ -1009,7 +1522,7 @@ class _HomePageState extends State<HomePage> {
                 );
               },
             )
-          else
+          else if (!_isLoadingRole && _role == 'customer')
             IconButton(
               onPressed: _openCartSheet,
               icon: const Icon(Icons.shopping_cart),
@@ -1021,7 +1534,55 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-      body: pages[selectedIndex],
+      body: StreamBuilder(
+        stream: _menuStream,
+        builder: (context, snapshot) {
+          if (_isLoadingRole ||
+              snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(color: Colors.deepOrange),
+            );
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'Could not load menu: ${snapshot.error}',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+
+          final docs = snapshot.data?.docs ?? [];
+          if (docs.isEmpty && _isAdmin && !_defaultMenuSeedAttempted) {
+            _seedDefaultMenu();
+          }
+          final menuFoods = docs.isEmpty && !_isAdmin
+              ? defaultFoods
+                    .map(
+                      (food) => <String, dynamic>{
+                        ...food,
+                        'unitPrice': _parseUnitPrice(food['price']),
+                      },
+                    )
+                    .toList()
+              : docs
+                    .map(
+                      (doc) => <String, dynamic>{'id': doc.id, ...doc.data()},
+                    )
+                    .toList();
+
+          final pages = [
+            buildHomePage(menuFoods),
+            buildFoodContent(menuFoods),
+            buildContactPage(),
+            buildAboutPage(),
+          ];
+          return pages[selectedIndex];
+        },
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: selectedIndex,
         onDestinationSelected: onItemTapped,
