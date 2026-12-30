@@ -1,4 +1,4 @@
-name: my_first_app CI CD and Release
+name: Food-Application CI CD and Release
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
 
       - name: Deploy debug APK and snapshot to laptop folder
         run: |
-          TARGET_DIR="$HOME/deploy-test/my_first_app"
+          TARGET_DIR="$HOME/deploy-test/Food-Application"
           mkdir -p "$TARGET_DIR"
           cp build/app/outputs/flutter-apk/app-debug.apk "$TARGET_DIR/"
           cp pubspec.yaml "$TARGET_DIR/"
@@ -76,10 +76,10 @@ jobs:
       - name: Package release archive
         run: |
           mkdir -p release-assets
-          cp build/app/outputs/flutter-apk/app-release.apk release-assets/my_first_app-${{ github.ref_name }}.apk
-          tar -czf my_first_app-${{ github.ref_name }}.tar.gz -C release-assets .
+          cp build/app/outputs/flutter-apk/app-release.apk release-assets/Food-Application-${{ github.ref_name }}.apk
+          tar -czf Food-Application-${{ github.ref_name }}.tar.gz -C release-assets .
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: my_first_app-*.tar.gz
+          files: Food-Application-*.tar.gz

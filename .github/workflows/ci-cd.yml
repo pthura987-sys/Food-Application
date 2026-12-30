@@ -1,0 +1,85 @@
+name: my_first_app CI CD and Release
+
+on:
+  push:
+    branches: ["main"]
+    tags:
+      - "v*"
+
+jobs:
+  verify_and_test:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Verify core Flutter application files
+        run: |
+          set -e
+          for f in \
+            lib/main.dart \
+            lib/firebase_options.dart \
+            lib/screens/payment_dialog.dart \
+            lib/screens/orders_page.dart \
+            lib/screens/login_page.dart \
+            lib/screens/home_page.dart \
+            lib/screens/food_detail_page.dart; do
+            test -f "$f" || { echo "MISSING: $f"; exit 1; }
+            echo "OK: $f"
+          done
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run static analysis
+        run: flutter analyze
+
+      - name: Run widget and unit tests
+        run: flutter test
+
+  deploy:
+    needs: verify_and_test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: self-hosted
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Build debug APK
+        run: |
+          flutter pub get
+          flutter build apk --debug
+
+      - name: Deploy debug APK and snapshot to laptop folder
+        run: |
+          TARGET_DIR="$HOME/deploy-test/my_first_app"
+          mkdir -p "$TARGET_DIR"
+          cp build/app/outputs/flutter-apk/app-debug.apk "$TARGET_DIR/"
+          cp pubspec.yaml "$TARGET_DIR/"
+          cp -r lib "$TARGET_DIR/"
+
+  release:
+    needs: verify_and_test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: self-hosted
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Build release APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Package release archive
+        run: |
+          mkdir -p release-assets
+          cp build/app/outputs/flutter-apk/app-release.apk release-assets/my_first_app-${{ github.ref_name }}.apk
+          tar -czf my_first_app-${{ github.ref_name }}.tar.gz -C release-assets .
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: my_first_app-*.tar.gz
