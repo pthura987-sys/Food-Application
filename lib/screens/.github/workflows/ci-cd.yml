@@ -6,50 +6,49 @@ on:
     tags:
       - "v*"
 
-env:
-  DOCKER_IMAGE: romrobotics/android_app_builder:ubuntu22.04
-
 jobs:
-  check_and_test:
+  verify_and_test:
     runs-on: self-hosted
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Verify core Flutter files in Alpine container
+      - name: Verify core Flutter application files
         run: |
-          docker build -t my-first-app-check:${{ github.sha }} .
-          docker run --rm my-first-app-check:${{ github.sha }}
-          docker rmi my-first-app-check:${{ github.sha }}
+          set -e
+          for f in \
+            lib/main.dart \
+            lib/firebase_options.dart \
+            lib/screens/payment_dialog.dart \
+            lib/screens/orders_page.dart \
+            lib/screens/login_page.dart \
+            lib/screens/home_page.dart \
+            lib/screens/food_detail_page.dart; do
+            test -f "$f" || { echo "MISSING: $f"; exit 1; }
+            echo "OK: $f"
+          done
 
-      - name: Run pub get, analyze, and test in Flutter container
-        run: |
-          mkdir -p "$HOME/.pub-cache"
-          docker run --rm \
-            -v "$PWD":/workspace \
-            -v "$HOME/.pub-cache":/root/.pub-cache \
-            -w /workspace \
-            "$DOCKER_IMAGE" \
-            bash -lc "flutter pub get && flutter analyze && flutter test"
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run static analysis
+        run: flutter analyze
+
+      - name: Run widget and unit tests
+        run: flutter test
 
   deploy:
-    needs: check_and_test
+    needs: verify_and_test
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: self-hosted
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Build debug APK inside Docker
+      - name: Build debug APK
         run: |
-          mkdir -p "$HOME/.pub-cache" "$HOME/.gradle"
-          docker run --rm \
-            -v "$PWD":/workspace \
-            -v "$HOME/.pub-cache":/root/.pub-cache \
-            -v "$HOME/.gradle":/root/.gradle \
-            -w /workspace \
-            "$DOCKER_IMAGE" \
-            bash -lc "flutter pub get && flutter build apk --debug"
+          flutter pub get
+          flutter build apk --debug
 
       - name: Deploy debug APK and snapshot to laptop folder
         run: |
@@ -60,7 +59,7 @@ jobs:
           cp -r lib "$TARGET_DIR/"
 
   release:
-    needs: check_and_test
+    needs: verify_and_test
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: self-hosted
     permissions:
@@ -69,16 +68,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Build release APK inside Docker
+      - name: Build release APK
         run: |
-          mkdir -p "$HOME/.pub-cache" "$HOME/.gradle"
-          docker run --rm \
-            -v "$PWD":/workspace \
-            -v "$HOME/.pub-cache":/root/.pub-cache \
-            -v "$HOME/.gradle":/root/.gradle \
-            -w /workspace \
-            "$DOCKER_IMAGE" \
-            bash -lc "flutter pub get && flutter build apk --release"
+          flutter pub get
+          flutter build apk --release
 
       - name: Package release archive
         run: |
